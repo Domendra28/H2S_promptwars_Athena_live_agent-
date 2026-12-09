@@ -6,7 +6,7 @@ class MicPcmProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.targetSampleRate = 16000;
-    this.chunkSize = 512; // 32 ms @ 16 kHz
+    this.chunkSize = 224; // 14 ms @ 16 kHz
     this._fractionalPos = 0;
     this._lastSample = 0;
     this._buffer = new Int16Array(this.chunkSize);

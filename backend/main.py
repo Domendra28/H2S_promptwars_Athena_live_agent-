@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request, WebSocket
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from backend.streaming import run_live_websocket_session
@@ -17,6 +17,15 @@ app = FastAPI(
     description="Real-time multimodal voice-and-vision AI assistant powered by Google ADK and Gemini Live.",
     version="1.0.0",
 )
+
+
+@app.middleware("http")
+async def revalidate_frontend_assets(request: Request, call_next) -> Response:
+    """Ensure browser refreshes always revalidate updated frontend JS/CSS/HTML."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.endswith((".js", ".css", ".html")):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
 
 
 @app.get("/health")
