@@ -1,0 +1,134 @@
+"""Offline API and WebSocket tests for Athena Vision Live."""
+
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+import backend.streaming as streaming_module
+from backend.main import app
+
+
+client = TestClient(app)
+
+
+def test_health_endpoint():
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_index_html_served_without_text_inputs():
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    html = response.text
+    assert "ATHENA" in html
+    assert "CONVERSATIONAL LOG" in html
+    assert "VISUAL CANVAS" in html
+    assert "LIVE SESSION" in html
+    assert "<textarea" not in html.lower()
+    assert 'type="text"' not in html.lower()
+    assert "type='text'" not in html.lower()
+
+
+def test_static_assets_served():
+    asset_paths = [
+        "/styles.css",
+        "/app.js",
+        "/vision.js",
+        "/audio/mic-processor.js",
+        "/audio/player.js",
+    ]
+    for path in asset_paths:
+        response = client.get(path)
+        assert response.status_code == 200, f"Expected 200 for {path}"
+        assert len(response.text) > 0
+
+
+def test_websocket_handshake_and_ping_pong_offline(monkeypatch):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "FALSE")
+
+    with client.websocket_connect("/ws/live") as ws:
+        # Downstream notifies cleanly when GOOGLE_API_KEY is absent
+        first_msg = ws.receive_json()
+        assert first_msg["type"] == "error"
+        assert first_msg["code"] == "missing_api_key"
+
+        # Upstream ping -> immediate pong latency echo
+        ws.send_json({"type": "ping", "ts": 12345.67})
+        pong = ws.receive_json()
+        assert pong == {"type": "pong", "ts": 12345.67}
+
+
+def test_websocket_streams_mocked_adk_events(monkeypatch):
+    pcm_chunk = b"\x01\x00\x02\x00"
+
+    class FakeSessionService:
+        async def create_session(self, **kwargs):
+            return SimpleNamespace(**kwargs)
+
+    class FakeRunner:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def run_live(self, **kwargs):
+            yield SimpleNamespace(
+                input_transcription=SimpleNamespace(text="What is this?", finished=True),
+                output_transcription=None,
+                content=None,
+                interrupted=False,
+                error_message=None,
+                turn_complete=False,
+            )
+            yield SimpleNamespace(
+                input_transcription=None,
+                output_transcription=SimpleNamespace(text="That is a circuit board.", finished=True),
+                content=SimpleNamespace(
+                    parts=[
+                        SimpleNamespace(
+                            inline_data=SimpleNamespace(
+                                mime_type="audio/pcm;rate=24000",
+                                data=pcm_chunk,
+                            )
+                        )
+                    ]
+                ),
+                interrupted=False,
+                error_message=None,
+                turn_complete=True,
+            )
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-offline-key")
+    monkeypatch.setattr(streaming_module, "InMemorySessionService", FakeSessionService)
+    monkeypatch.setattr(streaming_module, "Runner", FakeRunner)
+
+    with client.websocket_connect("/ws/live") as ws:
+        msg1 = ws.receive_json()
+        assert msg1 == {
+            "type": "transcript",
+            "role": "user",
+            "text": "What is this?",
+            "finished": True,
+        }
+
+        msg2 = ws.receive_json()
+        assert msg2 == {
+            "type": "transcript",
+            "role": "agent",
+            "text": "That is a circuit board.",
+            "finished": True,
+        }
+
+        msg3 = ws.receive_json()
+        assert msg3 == {
+            "type": "audio",
+            "data": base64.b64encode(pcm_chunk).decode("ascii"),
+        }
+
+        msg4 = ws.receive_json()
+        assert msg4 == {"type": "turn_complete"}

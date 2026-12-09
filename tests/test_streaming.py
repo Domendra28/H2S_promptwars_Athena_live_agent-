@@ -1,0 +1,141 @@
+"""Offline unit tests for streaming validation, Blob creation, and ADK event serialization."""
+
+from __future__ import annotations
+
+import base64
+from types import SimpleNamespace
+
+import pytest
+from google.adk.agents.run_config import StreamingMode
+
+from backend.streaming import (
+    AUDIO_INPUT_MIME_TYPE,
+    IMAGE_MIME_TYPE,
+    JPEG_MAGIC_HEADER,
+    MAX_IMAGE_BYTES,
+    build_run_config,
+    handle_client_message,
+    serialize_adk_event,
+    validate_and_build_audio_blob,
+    validate_and_build_image_blob,
+)
+
+
+class SpyLiveRequestQueue:
+    def __init__(self):
+        self.sent_blobs = []
+
+    def send_realtime(self, blob):
+        self.sent_blobs.append(blob)
+
+
+def _make_b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode("ascii")
+
+
+def test_validate_and_build_image_blob_accepts_valid_jpeg():
+    jpeg_bytes = JPEG_MAGIC_HEADER + b"\xe0\x00\x10JFIF\x00\x01\xff\xd9"
+    blob = validate_and_build_image_blob(_make_b64(jpeg_bytes))
+    assert blob.mime_type == IMAGE_MIME_TYPE
+    assert blob.data == jpeg_bytes
+
+
+def test_validate_and_build_image_blob_rejects_invalid_header():
+    png_bytes = b"\x89PNG\r\n\x1a\nfake_png_payload"
+    with pytest.raises(ValueError, match="JPEG magic header"):
+        validate_and_build_image_blob(_make_b64(png_bytes))
+
+
+def test_validate_and_build_image_blob_rejects_oversized_frame():
+    oversized = JPEG_MAGIC_HEADER + (b"\x00" * MAX_IMAGE_BYTES)
+    assert len(oversized) > MAX_IMAGE_BYTES
+    with pytest.raises(ValueError, match="maximum allowed size"):
+        validate_and_build_image_blob(_make_b64(oversized))
+
+
+def test_validate_and_build_image_blob_rejects_malformed_base64():
+    with pytest.raises(ValueError, match="malformed base64"):
+        validate_and_build_image_blob("not-valid-base64!!!")
+
+
+def test_validate_and_build_audio_blob_creates_16khz_pcm_blob():
+    pcm = b"\x00\x01\xff\x7f" * 16
+    blob = validate_and_build_audio_blob(_make_b64(pcm))
+    assert blob.mime_type == AUDIO_INPUT_MIME_TYPE
+    assert blob.data == pcm
+
+
+def test_handle_client_message_dispatch():
+    queue = SpyLiveRequestQueue()
+
+    pong = handle_client_message({"type": "ping", "ts": 999}, queue)
+    assert pong == {"type": "pong", "ts": 999}
+    assert len(queue.sent_blobs) == 0
+
+    pcm_b64 = _make_b64(b"\x10\x00\x20\x00")
+    assert handle_client_message({"type": "audio", "data": pcm_b64}, queue) is None
+    assert queue.sent_blobs[-1].mime_type == AUDIO_INPUT_MIME_TYPE
+
+    jpeg_b64 = _make_b64(JPEG_MAGIC_HEADER + b"\xe0\x00\x10JFIF\xff\xd9")
+    assert (
+        handle_client_message({"type": "image", "data": jpeg_b64, "mode": "snapshot"}, queue)
+        is None
+    )
+    assert queue.sent_blobs[-1].mime_type == IMAGE_MIME_TYPE
+
+    assert (
+        handle_client_message({"type": "image", "data": jpeg_b64, "mode": "stream"}, queue)
+        is None
+    )
+    assert len(queue.sent_blobs) == 3
+
+    with pytest.raises(ValueError, match="Unsupported image mode"):
+        handle_client_message({"type": "image", "data": jpeg_b64, "mode": "burst"}, queue)
+
+
+def test_build_run_config_enables_bidi_audio_and_transcriptions():
+    config = build_run_config()
+    assert config.streaming_mode == StreamingMode.BIDI
+    assert any(str(m).endswith("AUDIO") for m in config.response_modalities)
+    assert config.input_audio_transcription is not None
+    assert config.output_audio_transcription is not None
+
+
+def test_serialize_adk_event_handles_interrupted_transcript_and_audio():
+    pcm_out = b"\x05\x00\x06\x00"
+    event = SimpleNamespace(
+        interrupted=True,
+        input_transcription=SimpleNamespace(text="Hold on", finished=True),
+        output_transcription=SimpleNamespace(text="Sure, stopping now.", finished=False),
+        content=SimpleNamespace(
+            parts=[
+                SimpleNamespace(
+                    inline_data=SimpleNamespace(
+                        mime_type="audio/pcm;rate=24000",
+                        data=pcm_out,
+                    )
+                )
+            ]
+        ),
+        error_message=None,
+        turn_complete=False,
+    )
+
+    frames = serialize_adk_event(event)
+    assert frames[0] == {"type": "interrupted"}
+    assert frames[1] == {
+        "type": "transcript",
+        "role": "user",
+        "text": "Hold on",
+        "finished": True,
+    }
+    assert frames[2] == {
+        "type": "transcript",
+        "role": "agent",
+        "text": "Sure, stopping now.",
+        "finished": False,
+    }
+    assert frames[3] == {
+        "type": "audio",
+        "data": base64.b64encode(pcm_out).decode("ascii"),
+    }

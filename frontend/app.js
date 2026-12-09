@@ -1,0 +1,552 @@
+import { PcmAudioPlayer } from "/audio/player.js";
+import { VisionController } from "/vision.js";
+
+const els = {
+  connectionPill: document.getElementById("connection-pill"),
+  connectionText: document.getElementById("connection-text"),
+  btnClearSession: document.getElementById("btn-clear-session"),
+  btnClearLog: document.getElementById("btn-clear-log"),
+  transcriptLog: document.getElementById("transcript-log"),
+  transcriptEmpty: document.getElementById("transcript-empty"),
+  messageCount: document.getElementById("message-count"),
+  micBadge: document.getElementById("mic-badge"),
+  micBadgeText: document.getElementById("mic-badge-text"),
+  visionBadge: document.getElementById("vision-badge"),
+  visionBadgeText: document.getElementById("vision-badge-text"),
+  btnSourceCam: document.getElementById("btn-source-cam"),
+  btnSourceScreen: document.getElementById("btn-source-screen"),
+  visionVideo: document.getElementById("vision-video"),
+  waveformCanvas: document.getElementById("waveform-canvas"),
+  btnSpeaker: document.getElementById("btn-speaker"),
+  iconSpeakerOn: document.getElementById("icon-speaker-on"),
+  iconSpeakerOff: document.getElementById("icon-speaker-off"),
+  btnMic: document.getElementById("btn-mic"),
+  iconMicOn: document.getElementById("icon-mic-on"),
+  iconMicOff: document.getElementById("icon-mic-off"),
+  btnSession: document.getElementById("btn-session"),
+  btnSessionLabel: document.getElementById("btn-session-label"),
+  btnStream: document.getElementById("btn-stream"),
+  btnSnapshot: document.getElementById("btn-snapshot"),
+  visionModePill: document.getElementById("vision-mode-pill"),
+  engineStatusHeading: document.getElementById("engine-status-heading"),
+  engineInsight: document.getElementById("engine-insight"),
+  snapshotPreview: document.getElementById("snapshot-preview"),
+  snapshotPlaceholder: document.getElementById("snapshot-placeholder"),
+  snapshotFilename: document.getElementById("snapshot-filename"),
+  snapshotResolution: document.getElementById("snapshot-resolution"),
+  snapshotModeTag: document.getElementById("snapshot-mode-tag"),
+};
+
+const state = {
+  ws: null,
+  isConnected: false,
+  isSessionActive: false,
+  isMicMuted: false,
+  isSpeakerMuted: false,
+  latencyMs: null,
+  pingTimer: null,
+  micStream: null,
+  micAudioCtx: null,
+  micWorkletNode: null,
+  micRms: 0,
+  messages: 0,
+  activeBubbles: {
+    user: null,
+    agent: null,
+  },
+};
+
+const audioPlayer = new PcmAudioPlayer(24000);
+
+const vision = new VisionController({
+  videoEl: els.visionVideo,
+  onFrame: (frame) => {
+    updateSnapshotCard(frame);
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(
+        JSON.stringify({
+          type: "image",
+          data: frame.base64,
+          mode: frame.mode,
+        })
+      );
+      els.engineStatusHeading.textContent =
+        frame.mode === "stream" ? "LIVE STREAMING · 1 FPS" : "SNAPSHOT TRANSMITTED";
+      els.engineInsight.textContent = `Sent ${frame.filename} (${frame.resolution}) to Gemini Live for visual grounding.`;
+    } else {
+      els.engineStatusHeading.textContent = "LOCAL SNAPSHOT READY";
+      els.engineInsight.textContent = `Captured ${frame.filename} (${frame.resolution}). Start LIVE SESSION to stream to Athena.`;
+    }
+  },
+  onStatusChange: ({ active, source, label }) => {
+    els.visionBadge.classList.toggle("is-live", active);
+    els.visionBadgeText.textContent = label;
+    els.btnSourceCam.classList.toggle("is-active", source === "cam");
+    els.btnSourceCam.setAttribute("aria-pressed", String(source === "cam"));
+    els.btnSourceScreen.classList.toggle("is-active", source === "screen");
+    els.btnSourceScreen.setAttribute("aria-pressed", String(source === "screen"));
+
+    if (active) {
+      els.engineStatusHeading.textContent =
+        source === "cam" ? "CAMERA ACTIVE · 768x768" : "SCREEN SHARE ACTIVE · 768x768";
+    } else {
+      els.engineStatusHeading.textContent = "VISION STANDBY";
+    }
+  },
+  onStreamChange: (streaming) => {
+    els.btnStream.setAttribute("aria-pressed", String(streaming));
+    els.visionModePill.textContent = streaming ? "LIVE STREAM · 1 FPS" : "SNAPSHOT MODE";
+    els.visionModePill.classList.toggle("is-streaming", streaming);
+    if (streaming) {
+      els.engineStatusHeading.textContent = "LIVE STREAMING · 1 FPS";
+    }
+  },
+  onError: (msg) => {
+    appendSystemMessage(msg);
+  },
+});
+
+function formatTimestamp(date = new Date()) {
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function updateConnectionHud(statusText, { connected = false, error = false } = {}) {
+  els.connectionPill.classList.toggle("is-connected", connected);
+  els.connectionPill.classList.toggle("is-error", error);
+  const latencyLabel = state.latencyMs !== null ? `${state.latencyMs} ms` : "-- ms";
+  els.connectionText.textContent = `${statusText} · ${latencyLabel}`;
+}
+
+function updateMessageCount() {
+  els.messageCount.textContent = `${state.messages} ${state.messages === 1 ? "message" : "messages"}`;
+}
+
+function appendSystemMessage(text) {
+  els.transcriptEmpty.classList.add("is-hidden");
+  const bubble = createBubbleElement("system", "System", text);
+  els.transcriptLog.appendChild(bubble);
+  state.messages += 1;
+  updateMessageCount();
+  els.transcriptLog.scrollTop = els.transcriptLog.scrollHeight;
+}
+
+function createBubbleElement(role, displayName, text) {
+  const bubble = document.createElement("article");
+  bubble.className = `transcript-bubble is-${role}`;
+
+  const meta = document.createElement("div");
+  meta.className = "bubble-meta";
+
+  const roleEl = document.createElement("span");
+  roleEl.className = "bubble-role";
+  roleEl.textContent = displayName;
+
+  const timeEl = document.createElement("time");
+  timeEl.className = "bubble-time";
+  timeEl.textContent = formatTimestamp();
+
+  meta.appendChild(roleEl);
+  meta.appendChild(timeEl);
+
+  const textEl = document.createElement("p");
+  textEl.className = "bubble-text";
+  textEl.textContent = text;
+
+  bubble.appendChild(meta);
+  bubble.appendChild(textEl);
+  return bubble;
+}
+
+function appendTranscript(role, text, finished = false) {
+  if (!text) return;
+  els.transcriptEmpty.classList.add("is-hidden");
+
+  // Finalize opposite speaker's open bubble when speaker switches
+  const otherRole = role === "user" ? "agent" : "user";
+  state.activeBubbles[otherRole] = null;
+
+  let active = state.activeBubbles[role];
+  if (!active) {
+    const label = role === "user" ? "You" : "Athena";
+    const bubbleEl = createBubbleElement(role, label, text);
+    els.transcriptLog.appendChild(bubbleEl);
+    state.messages += 1;
+    updateMessageCount();
+    active = { bubbleEl, textEl: bubbleEl.querySelector(".bubble-text"), content: text };
+    state.activeBubbles[role] = active;
+  } else {
+    if (text.startsWith(active.content)) {
+      active.content = text;
+    } else {
+      active.content += text;
+    }
+    active.textEl.textContent = active.content;
+  }
+
+  if (role === "agent") {
+    els.engineInsight.textContent = active.content;
+  }
+
+  if (finished) {
+    state.activeBubbles[role] = null;
+  }
+
+  els.transcriptLog.scrollTop = els.transcriptLog.scrollHeight;
+}
+
+function clearTranscript() {
+  state.activeBubbles.user = null;
+  state.activeBubbles.agent = null;
+  state.messages = 0;
+  updateMessageCount();
+
+  const bubbles = els.transcriptLog.querySelectorAll(".transcript-bubble");
+  bubbles.forEach((node) => node.remove());
+  els.transcriptEmpty.classList.remove("is-hidden");
+}
+
+function updateSnapshotCard(frame) {
+  els.snapshotPreview.src = frame.dataUrl;
+  els.snapshotPreview.classList.remove("is-hidden");
+  els.snapshotPlaceholder.classList.add("is-hidden");
+  els.snapshotFilename.textContent = frame.filename;
+  els.snapshotResolution.textContent = frame.resolution;
+  els.snapshotModeTag.textContent = frame.mode === "stream" ? "1 FPS" : "SNAPSHOT";
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function startMicrophone() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error("Microphone capture is not supported in this browser.");
+  }
+
+  state.micStream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+    video: false,
+  });
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  state.micAudioCtx = new AudioCtx();
+  await state.micAudioCtx.audioWorklet.addModule("/audio/mic-processor.js");
+
+  const sourceNode = state.micAudioCtx.createMediaStreamSource(state.micStream);
+  const workletNode = new AudioWorkletNode(state.micAudioCtx, "mic-pcm-processor");
+
+  workletNode.port.onmessage = (event) => {
+    const { pcmBuffer, rms } = event.data || {};
+    state.micRms = state.isMicMuted ? 0 : Math.min(1, (rms || 0) * 5);
+
+    if (
+      !state.isMicMuted &&
+      pcmBuffer &&
+      state.ws &&
+      state.ws.readyState === WebSocket.OPEN
+    ) {
+      state.ws.send(
+        JSON.stringify({
+          type: "audio",
+          data: arrayBufferToBase64(pcmBuffer),
+        })
+      );
+    }
+  };
+
+  sourceNode.connect(workletNode);
+  state.micWorkletNode = workletNode;
+  updateMicUi();
+}
+
+async function stopMicrophone() {
+  state.micRms = 0;
+  if (state.micWorkletNode) {
+    try {
+      state.micWorkletNode.disconnect();
+    } catch {
+      // Ignore disconnect error
+    }
+    state.micWorkletNode = null;
+  }
+  if (state.micStream) {
+    for (const track of state.micStream.getTracks()) {
+      track.stop();
+    }
+    state.micStream = null;
+  }
+  if (state.micAudioCtx) {
+    try {
+      await state.micAudioCtx.close();
+    } catch {
+      // Ignore close error
+    }
+    state.micAudioCtx = null;
+  }
+  updateMicUi();
+}
+
+function updateMicUi() {
+  const micLive = state.isSessionActive && Boolean(state.micStream) && !state.isMicMuted;
+  els.micBadge.classList.toggle("is-live", micLive);
+  els.micBadgeText.textContent = state.isSessionActive
+    ? state.isMicMuted
+      ? "MICROPHONE MUTED"
+      : "MICROPHONE LIVE"
+    : "MICROPHONE OFFLINE";
+
+  els.btnMic.setAttribute("aria-pressed", String(state.isMicMuted));
+  els.btnMic.classList.toggle("is-muted", state.isMicMuted);
+  els.iconMicOn.classList.toggle("is-hidden", state.isMicMuted);
+  els.iconMicOff.classList.toggle("is-hidden", !state.isMicMuted);
+}
+
+function updateSpeakerUi() {
+  els.btnSpeaker.setAttribute("aria-pressed", String(state.isSpeakerMuted));
+  els.btnSpeaker.classList.toggle("is-muted", state.isSpeakerMuted);
+  els.iconSpeakerOn.classList.toggle("is-hidden", state.isSpeakerMuted);
+  els.iconSpeakerOff.classList.toggle("is-hidden", !state.isSpeakerMuted);
+}
+
+function updateSessionUi() {
+  els.btnSession.setAttribute("aria-pressed", String(state.isSessionActive));
+  els.btnSession.classList.toggle("is-active", state.isSessionActive);
+  els.btnSessionLabel.textContent = state.isSessionActive ? "END SESSION" : "LIVE SESSION";
+  updateMicUi();
+}
+
+function connectWebSocket() {
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = `${proto}//${window.location.host}/ws/live`;
+
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    state.ws = ws;
+
+    ws.onopen = () => {
+      state.isConnected = true;
+      updateConnectionHud("GEMINI LIVE CONNECTED", { connected: true });
+      sendPing();
+      state.pingTimer = window.setInterval(sendPing, 4000);
+      resolve(ws);
+    };
+
+    ws.onmessage = async (event) => {
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+
+      if (msg.type === "pong" && typeof msg.ts === "number") {
+        state.latencyMs = Math.max(1, Math.round(performance.now() - msg.ts));
+        updateConnectionHud("GEMINI LIVE CONNECTED", { connected: true });
+      } else if (msg.type === "audio" && msg.data) {
+        await audioPlayer.enqueueBase64Pcm(msg.data);
+      } else if (msg.type === "transcript") {
+        appendTranscript(msg.role === "user" ? "user" : "agent", msg.text, Boolean(msg.finished));
+      } else if (msg.type === "interrupted") {
+        audioPlayer.clear();
+        state.activeBubbles.agent = null;
+      } else if (msg.type === "turn_complete") {
+        state.activeBubbles.user = null;
+        state.activeBubbles.agent = null;
+      } else if (msg.type === "error" && msg.message) {
+        updateConnectionHud("SESSION ERROR", { error: true });
+        appendSystemMessage(msg.message);
+      }
+    };
+
+    ws.onerror = () => {
+      if (!state.isConnected) {
+        reject(new Error("WebSocket connection failed."));
+      }
+    };
+
+    ws.onclose = () => {
+      if (state.pingTimer !== null) {
+        window.clearInterval(state.pingTimer);
+        state.pingTimer = null;
+      }
+      state.isConnected = false;
+      state.latencyMs = null;
+      if (state.isSessionActive) {
+        stopSession({ fromClose: true });
+      }
+      updateConnectionHud("READY TO CONNECT");
+    };
+  });
+}
+
+function sendPing() {
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+    state.ws.send(JSON.stringify({ type: "ping", ts: performance.now() }));
+  }
+}
+
+async function startSession() {
+  if (state.isSessionActive) return;
+  updateConnectionHud("CONNECTING");
+
+  try {
+    await audioPlayer.init();
+    await startMicrophone();
+    await connectWebSocket();
+    state.isSessionActive = true;
+    updateSessionUi();
+  } catch (err) {
+    appendSystemMessage(`Unable to start live session: ${err.message}`);
+    await stopSession();
+    updateConnectionHud("CONNECTION FAILED", { error: true });
+  }
+}
+
+async function stopSession({ fromClose = false } = {}) {
+  state.isSessionActive = false;
+  vision.stopStream();
+  await stopMicrophone();
+  audioPlayer.clear();
+
+  if (state.pingTimer !== null) {
+    window.clearInterval(state.pingTimer);
+    state.pingTimer = null;
+  }
+
+  if (!fromClose && state.ws) {
+    try {
+      state.ws.close(1000, "Session ended by user");
+    } catch {
+      // Ignore close error
+    }
+  }
+  state.ws = null;
+  state.isConnected = false;
+  state.latencyMs = null;
+  updateSessionUi();
+  updateConnectionHud("READY TO CONNECT");
+}
+
+async function resetSession() {
+  await stopSession();
+  vision.stopAll();
+  clearTranscript();
+  els.snapshotPreview.classList.add("is-hidden");
+  els.snapshotPlaceholder.classList.remove("is-hidden");
+  els.snapshotFilename.textContent = "snapshot_00.jpg";
+  els.snapshotModeTag.textContent = "IDLE";
+  els.engineInsight.textContent =
+    "Session cleared. Start LIVE SESSION and speak naturally to Athena.";
+}
+
+/* Live neon-lime waveform renderer */
+function drawWaveform() {
+  const canvas = els.waveformCanvas;
+  const ctx = canvas.getContext("2d");
+  const { width, height } = canvas;
+  const midY = height / 2;
+  const phase = performance.now() * 0.006;
+
+  ctx.clearRect(0, 0, width, height);
+
+  const outputLevel = audioPlayer.getOutputLevel();
+  const amplitude = Math.max(state.micRms, outputLevel);
+
+  ctx.beginPath();
+  ctx.lineWidth = amplitude > 0.03 ? 2.4 : 1.5;
+  ctx.strokeStyle = amplitude > 0.03 ? "#a3e635" : "rgba(226, 232, 240, 0.55)";
+
+  const segments = 64;
+  for (let i = 0; i <= segments; i += 1) {
+    const t = i / segments;
+    const x = t * width;
+    const envelope = Math.sin(t * Math.PI);
+    const wave =
+      Math.sin(t * 18 + phase) * 0.6 +
+      Math.sin(t * 31 - phase * 1.4) * 0.4;
+    const y = midY + wave * envelope * amplitude * (height * 0.42);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  window.requestAnimationFrame(drawWaveform);
+}
+
+/* Event Bindings */
+els.btnSession.addEventListener("click", () => {
+  if (state.isSessionActive) {
+    stopSession();
+  } else {
+    startSession();
+  }
+});
+
+els.btnMic.addEventListener("click", () => {
+  state.isMicMuted = !state.isMicMuted;
+  updateMicUi();
+});
+
+els.btnSpeaker.addEventListener("click", () => {
+  state.isSpeakerMuted = !state.isSpeakerMuted;
+  audioPlayer.setMuted(state.isSpeakerMuted);
+  updateSpeakerUi();
+});
+
+els.btnStream.addEventListener("click", () => {
+  vision.toggleStream();
+});
+
+els.btnSnapshot.addEventListener("click", () => {
+  vision.captureSnapshot();
+});
+
+els.btnSourceCam.addEventListener("click", () => {
+  vision.setSource("cam");
+});
+
+els.btnSourceScreen.addEventListener("click", () => {
+  vision.setSource("screen");
+});
+
+els.btnClearLog.addEventListener("click", clearTranscript);
+els.btnClearSession.addEventListener("click", resetSession);
+
+document.addEventListener("keydown", (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+  const key = event.key.toLowerCase();
+  if (event.code === "Space") {
+    const activeEl = document.activeElement;
+    const isOtherButtonFocused =
+      activeEl && activeEl.tagName === "BUTTON" && activeEl !== els.btnSession;
+    if (isOtherButtonFocused) return;
+    event.preventDefault();
+    els.btnSession.click();
+  } else if (key === "m") {
+    event.preventDefault();
+    els.btnMic.click();
+  } else if (key === "v") {
+    event.preventDefault();
+    els.btnStream.click();
+  } else if (key === "s") {
+    event.preventDefault();
+    els.btnSnapshot.click();
+  }
+});
+
+updateSessionUi();
+updateSpeakerUi();
+updateMessageCount();
+window.requestAnimationFrame(drawWaveform);

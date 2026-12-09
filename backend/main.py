@@ -1,0 +1,41 @@
+"""FastAPI entrypoint for Athena Vision Live."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI, WebSocket
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from backend.streaming import run_live_websocket_session
+
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+
+app = FastAPI(
+    title="Athena Vision Live",
+    description="Real-time multimodal voice-and-vision AI assistant powered by Google ADK and Gemini Live.",
+    version="1.0.0",
+)
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    """Liveness health check endpoint for Cloud Run and local monitoring."""
+    return {"status": "ok"}
+
+
+@app.get("/")
+async def serve_index() -> FileResponse:
+    """Serve the zero-text-box 3-panel tactical UI."""
+    return FileResponse(FRONTEND_DIR / "index.html")
+
+
+@app.websocket("/ws/live")
+async def websocket_live_endpoint(websocket: WebSocket) -> None:
+    """Bidirectional WebSocket endpoint bridging browser audio/vision and ADK."""
+    await run_live_websocket_session(websocket)
+
+
+if FRONTEND_DIR.exists():
+    app.mount("/", StaticFiles(directory=str(FRONTEND_DIR)), name="frontend-static")
