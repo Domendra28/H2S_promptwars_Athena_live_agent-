@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from google.adk.agents.run_config import StreamingMode
+from google.adk.utils import model_name_utils
 
 from backend.streaming import (
     AUDIO_INPUT_MIME_TYPE,
@@ -139,3 +140,14 @@ def test_serialize_adk_event_handles_interrupted_transcript_and_audio():
         "type": "audio",
         "data": base64.b64encode(pcm_out).decode("ascii"),
     }
+
+
+def test_modern_gemini_live_detection_includes_gemini_4_live():
+    assert model_name_utils._is_gemini_3_x_live("gemini-4-live") is True
+    assert model_name_utils._is_gemini_3_x_live("gemini-3.0-live") is True
+    assert (
+        model_name_utils._is_gemini_3_x_live(
+            "gemini-2.5-flash-native-audio-preview-09-2025"
+        )
+        is False
+    )

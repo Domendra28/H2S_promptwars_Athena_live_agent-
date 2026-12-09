@@ -17,11 +17,27 @@ from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.events.event import Event
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
+from google.adk.utils import model_name_utils as _adk_model_name_utils
 from google.genai import types
 
 from backend.agent import root_agent
 
 logger = logging.getLogger(__name__)
+
+_orig_is_gemini_3_x_live = _adk_model_name_utils._is_gemini_3_x_live
+
+
+def _is_modern_gemini_live(model_string: str | None) -> bool:
+    """Enable audio=/video= send_realtime_input routing for Gemini 4.x+ Live models."""
+    if _orig_is_gemini_3_x_live(model_string):
+        return True
+    if not model_string:
+        return False
+    model_name = _adk_model_name_utils.extract_model_name(model_string)
+    return model_name.startswith("gemini-4") and "-live" in model_name
+
+
+_adk_model_name_utils._is_gemini_3_x_live = _is_modern_gemini_live
 
 APP_NAME = "athena_vision_live"
 MAX_IMAGE_BYTES = 1_048_576  # 1 MiB
