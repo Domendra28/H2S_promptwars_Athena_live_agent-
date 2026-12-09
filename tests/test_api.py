@@ -16,7 +16,7 @@ client = TestClient(app)
 
 
 def test_health_endpoint():
-    response = client.get("/health", headers={"Origin": "https://example.netlify.app"})
+    response = client.get("/health", headers={"Origin": "https://example.vercel.app"})
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
     assert response.headers.get("access-control-allow-origin") == "*"
