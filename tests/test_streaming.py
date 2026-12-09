@@ -25,9 +25,13 @@ from backend.streaming import (
 class SpyLiveRequestQueue:
     def __init__(self):
         self.sent_blobs = []
+        self.sent_contents = []
 
     def send_realtime(self, blob):
         self.sent_blobs.append(blob)
+
+    def send_content(self, content, partial=False):
+        self.sent_contents.append((content, partial))
 
 
 def _make_b64(raw: bytes) -> str:
@@ -92,6 +96,18 @@ def test_handle_client_message_dispatch():
 
     with pytest.raises(ValueError, match="Unsupported image mode"):
         handle_client_message({"type": "image", "data": jpeg_b64, "mode": "burst"}, queue)
+
+    assert (
+        handle_client_message({"type": "vision_state", "active": False, "source": "cam"}, queue)
+        is None
+    )
+    assert len(queue.sent_contents) == 1
+    content, partial = queue.sent_contents[0]
+    assert partial is True
+    assert "OFF" in content.parts[0].text
+
+    with pytest.raises(ValueError, match="must be a boolean"):
+        handle_client_message({"type": "vision_state", "active": "yes", "source": "cam"}, queue)
 
 
 def test_build_run_config_enables_bidi_audio_and_transcriptions():

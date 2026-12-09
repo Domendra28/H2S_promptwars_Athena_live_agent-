@@ -89,11 +89,23 @@ const vision = new VisionController({
     els.btnSourceScreen.classList.toggle("is-active", source === "screen");
     els.btnSourceScreen.setAttribute("aria-pressed", String(source === "screen"));
 
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(
+        JSON.stringify({
+          type: "vision_state",
+          active: Boolean(active),
+          source,
+        })
+      );
+    }
+
     if (active) {
       els.engineStatusHeading.textContent =
         source === "cam" ? "CAMERA ACTIVE · 768x768" : "SCREEN SHARE ACTIVE · 768x768";
     } else {
       els.engineStatusHeading.textContent = "VISION STANDBY";
+      els.engineInsight.textContent =
+        "Camera and screen feed are OFF. Athena cannot see until you turn on the video feed (V).";
     }
   },
   onStreamChange: (streaming) => {
@@ -421,6 +433,13 @@ function connectWebSocket() {
     ws.onopen = () => {
       state.isConnected = true;
       updateConnectionHud("GEMINI LIVE CONNECTED", { connected: true });
+      ws.send(
+        JSON.stringify({
+          type: "vision_state",
+          active: Boolean(vision.hasActiveVideo),
+          source: vision.source,
+        })
+      );
       sendPing();
       state.pingTimer = window.setInterval(sendPing, 4000);
       resolve(ws);
@@ -438,6 +457,10 @@ function connectWebSocket() {
         state.latencyMs = Math.max(1, Math.round(performance.now() - msg.ts));
         updateConnectionHud("GEMINI LIVE CONNECTED", { connected: true });
       } else if (msg.type === "vision_status") {
+        if (msg.mode === "off" || msg.mode === "on") {
+          appendVisionLog(msg.message, "local");
+          return;
+        }
         const isStream = msg.mode === "stream";
         els.engineStatusHeading.textContent = isStream
           ? "LIVE STREAMING · 1 FPS"

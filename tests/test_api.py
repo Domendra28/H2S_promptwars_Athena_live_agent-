@@ -70,8 +70,27 @@ def test_websocket_handshake_and_ping_pong_offline(monkeypatch):
         pong = ws.receive_json()
         assert pong == {"type": "pong", "ts": 12345.67}
 
-        # Upstream image -> forwarded to queue & acknowledged with non-image vision_status
+        # Image frames sent while vision_active is False are ignored safely
         valid_jpeg_b64 = base64.b64encode(b"\xff\xd8\xff\xe0\x00\x10JFIF\xff\xd9").decode("ascii")
+        ws.send_json({"type": "image", "data": valid_jpeg_b64, "mode": "snapshot"})
+        ignored_status = ws.receive_json()
+        assert ignored_status == {
+            "type": "vision_status",
+            "mode": "off",
+            "frames_received": 0,
+            "message": "Vision feed is off; frame ignored.",
+        }
+
+        # Enable vision_state -> image is forwarded and acknowledged with vision_status
+        ws.send_json({"type": "vision_state", "active": True, "source": "cam"})
+        on_status = ws.receive_json()
+        assert on_status == {
+            "type": "vision_status",
+            "mode": "on",
+            "frames_received": 0,
+            "message": "Camera feed is ON.",
+        }
+
         ws.send_json({"type": "image", "data": valid_jpeg_b64, "mode": "snapshot"})
         vision_status = ws.receive_json()
         assert vision_status == {
@@ -81,6 +100,16 @@ def test_websocket_handshake_and_ping_pong_offline(monkeypatch):
             "message": "Your snapshot is captured (#1).",
         }
         assert "data" not in vision_status
+
+        # Disable vision_state -> subsequent image frames are blocked again
+        ws.send_json({"type": "vision_state", "active": False, "source": "cam"})
+        off_status = ws.receive_json()
+        assert off_status == {
+            "type": "vision_status",
+            "mode": "off",
+            "frames_received": 1,
+            "message": "Camera feed is OFF.",
+        }
 
 
 def test_websocket_streams_mocked_adk_events(monkeypatch):

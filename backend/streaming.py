@@ -45,6 +45,26 @@ JPEG_MAGIC_HEADER = b"\xff\xd8\xff"
 AUDIO_INPUT_MIME_TYPE = "audio/pcm;rate=16000"
 IMAGE_MIME_TYPE = "image/jpeg"
 VALID_IMAGE_MODES = frozenset({"snapshot", "stream"})
+VALID_VISION_SOURCES = frozenset({"cam", "screen"})
+
+
+def build_vision_state_notice(active: bool, source: str = "cam") -> types.Content:
+    """Build a non-turn-completing context notice telling Gemini if vision is ON or OFF."""
+    label = "screen share" if source == "screen" else "camera"
+    if active:
+        text = (
+            f"[SYSTEM VISION STATE: The user's {label} feed is now ON. "
+            "Inspect only newly arriving live visual frames from this point forward.]"
+        )
+    else:
+        text = (
+            f"[SYSTEM VISION STATE: The user's {label} feed is currently OFF. "
+            "Live visual input is disabled. Do NOT describe, guess, or rely on "
+            "any previous video frames. If the user asks what you see or asks "
+            "about anything visual, tell them the camera/screen feed is off and "
+            "ask them to turn on the video feed to verify.]"
+        )
+    return types.Content(role="user", parts=[types.Part.from_text(text=text)])
 
 
 def decode_base64_payload(data: Any, label: str = "payload") -> bytes:
@@ -119,6 +139,19 @@ def handle_client_message(
             raise ValueError(f"Unsupported image mode: {mode!r}")
         blob = validate_and_build_image_blob(message.get("data"))
         live_request_queue.send_realtime(blob)
+        return None
+
+    if msg_type == "vision_state":
+        active = message.get("active")
+        if not isinstance(active, bool):
+            raise ValueError("Invalid vision_state: 'active' must be a boolean.")
+        source = message.get("source", "cam")
+        if source not in VALID_VISION_SOURCES:
+            raise ValueError(f"Unsupported vision source: {source!r}")
+        live_request_queue.send_content(
+            build_vision_state_notice(active=active, source=source),
+            partial=True,
+        )
         return None
 
     raise ValueError(f"Unsupported message type: {msg_type!r}")
@@ -219,17 +252,45 @@ async def run_live_websocket_session(
     disconnect_event = asyncio.Event()
     vision_frames_received = 0
     audio_chunks_received = 0
+    vision_active = False
 
     async def upstream_loop() -> None:
-        nonlocal vision_frames_received, audio_chunks_received
+        nonlocal vision_frames_received, audio_chunks_received, vision_active
         try:
             while True:
                 raw_text = await websocket.receive_text()
                 try:
                     payload = json.loads(raw_text)
+                    if isinstance(payload, dict) and payload.get("type") == "image":
+                        if not vision_active:
+                            await websocket.send_json(
+                                {
+                                    "type": "vision_status",
+                                    "mode": "off",
+                                    "frames_received": vision_frames_received,
+                                    "message": "Vision feed is off; frame ignored.",
+                                }
+                            )
+                            continue
+
                     immediate_reply = handle_client_message(payload, live_request_queue)
                     if immediate_reply is not None:
                         await websocket.send_json(immediate_reply)
+                    elif isinstance(payload, dict) and payload.get("type") == "vision_state":
+                        vision_active = bool(payload.get("active"))
+                        source = payload.get("source", "cam")
+                        await websocket.send_json(
+                            {
+                                "type": "vision_status",
+                                "mode": "on" if vision_active else "off",
+                                "frames_received": vision_frames_received,
+                                "message": (
+                                    f"{'Screen share' if source == 'screen' else 'Camera'} feed is ON."
+                                    if vision_active
+                                    else f"{'Screen share' if source == 'screen' else 'Camera'} feed is OFF."
+                                ),
+                            }
+                        )
                     elif isinstance(payload, dict) and payload.get("type") == "audio":
                         audio_chunks_received += 1
                         if audio_chunks_received == 1 or audio_chunks_received % 250 == 0:
