@@ -76,8 +76,7 @@ vision-live-agent/
 - **Keyboard Shortcuts**:
   - `Space` — Start / Stop Live Session
   - `M` — Mute / Unmute Microphone
-  - `V` — Toggle 1 FPS Video Stream
-  - `S` — Capture `768x768` Vision Snapshot
+  - `V` — Toggle Camera / Screen 1 FPS Video Stream
 
 ## Offline Tests
 

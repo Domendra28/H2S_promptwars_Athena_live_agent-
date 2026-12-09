@@ -1,6 +1,6 @@
 /**
  * Camera / Screen Share capture -> 768x768 offscreen canvas -> JPEG encoder
- * supporting single snapshots and capped 1 FPS (1000 ms) streaming.
+ * with a capped 1 FPS (1000 ms) stream and clean track shutdown on toggle off.
  */
 export class VisionController {
   constructor({ videoEl, onFrame, onStatusChange, onStreamChange, onError }) {
@@ -72,14 +72,7 @@ export class VisionController {
       const [videoTrack] = this.stream.getVideoTracks();
       if (videoTrack) {
         videoTrack.addEventListener("ended", () => {
-          this.stopStream();
-          this.videoEl.srcObject = null;
-          this.videoEl.classList.remove("is-active", "is-mirrored");
-          this.onStatusChange?.({
-            active: false,
-            source: this.source,
-            label: "VISION OFFLINE",
-          });
+          this.stopAll();
         });
       }
 
@@ -174,49 +167,40 @@ export class VisionController {
     };
   }
 
-  async captureSnapshot() {
-    if (!this.hasActiveVideo) {
-      const started = await this.startVideo();
-      if (!started) return null;
-      // Wait briefly for first decoded frame
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    }
-
-    const frame = this._encodeCurrentFrame("snapshot");
-    if (frame) {
-      this.onFrame?.(frame);
-    }
-    return frame;
-  }
-
   async toggleStream() {
-    if (this.isStreaming) {
-      this.stopStream();
-      return false;
-    }
-
-    if (!this.hasActiveVideo) {
-      const started = await this.startVideo();
-      if (!started) return false;
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    }
-
-    this.isStreaming = true;
-    this.onStreamChange?.(true);
-
-    // Send first frame immediately, then enforce capped 1000 ms (1 FPS) interval
-    const first = this._encodeCurrentFrame("stream");
-    if (first) this.onFrame?.(first);
-
-    this.streamTimer = window.setInterval(() => {
-      if (!this.isStreaming) return;
-      const frame = this._encodeCurrentFrame("stream");
-      if (frame) {
-        this.onFrame?.(frame);
+    if (this._toggling) return this.isStreaming;
+    this._toggling = true;
+    try {
+      if (this.isStreaming) {
+        this.stopAll();
+        return false;
       }
-    }, 1000);
 
-    return true;
+      if (!this.hasActiveVideo) {
+        const started = await this.startVideo();
+        if (!started) return false;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+
+      this.isStreaming = true;
+      this.onStreamChange?.(true);
+
+      // Send first frame immediately, then enforce capped 1000 ms (1 FPS) interval
+      const first = this._encodeCurrentFrame("stream");
+      if (first) this.onFrame?.(first);
+
+      this.streamTimer = window.setInterval(() => {
+        if (!this.isStreaming) return;
+        const frame = this._encodeCurrentFrame("stream");
+        if (frame) {
+          this.onFrame?.(frame);
+        }
+      }, 1000);
+
+      return true;
+    } finally {
+      this._toggling = false;
+    }
   }
 
   stopStream() {

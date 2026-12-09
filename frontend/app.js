@@ -26,7 +26,6 @@ const els = {
   btnSession: document.getElementById("btn-session"),
   btnSessionLabel: document.getElementById("btn-session-label"),
   btnStream: document.getElementById("btn-stream"),
-  btnSnapshot: document.getElementById("btn-snapshot"),
   visionModePill: document.getElementById("vision-mode-pill"),
   engineStatusHeading: document.getElementById("engine-status-heading"),
   engineInsight: document.getElementById("engine-insight"),
@@ -99,10 +98,14 @@ const vision = new VisionController({
   },
   onStreamChange: (streaming) => {
     els.btnStream.setAttribute("aria-pressed", String(streaming));
-    els.visionModePill.textContent = streaming ? "LIVE STREAM · 1 FPS" : "SNAPSHOT MODE";
+    els.visionModePill.textContent = streaming ? "LIVE STREAM · 1 FPS" : "VISION STANDBY";
     els.visionModePill.classList.toggle("is-streaming", streaming);
     if (streaming) {
       els.engineStatusHeading.textContent = "LIVE STREAMING · 1 FPS";
+    } else {
+      els.engineStatusHeading.textContent = "VISION STANDBY";
+      els.engineInsight.textContent =
+        "Video stream stopped. Click the video button (V) to resume camera or screen streaming.";
     }
   },
   onError: (msg) => {
@@ -599,10 +602,6 @@ els.btnStream.addEventListener("click", () => {
   vision.toggleStream();
 });
 
-els.btnSnapshot.addEventListener("click", () => {
-  vision.captureSnapshot();
-});
-
 els.btnSourceCam.addEventListener("click", () => {
   vision.setSource("cam");
 });
@@ -631,9 +630,6 @@ document.addEventListener("keydown", (event) => {
   } else if (key === "v") {
     event.preventDefault();
     els.btnStream.click();
-  } else if (key === "s") {
-    event.preventDefault();
-    els.btnSnapshot.click();
   }
 });
 

@@ -35,6 +35,7 @@ def test_index_html_served_without_text_inputs():
     assert "type='text'" not in html.lower()
     assert "CAPTURED SNAPSHOT" not in html
     assert "snapshot-preview" not in html
+    assert 'id="btn-snapshot"' not in html
     assert "CAPTURE LOG" in html
     assert "vision-log-list" in html
 
