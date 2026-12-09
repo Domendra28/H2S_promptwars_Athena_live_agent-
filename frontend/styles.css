@@ -521,6 +521,11 @@ body {
   transform: translateY(1px);
 }
 
+.btn-dock:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
 .btn-dock-icon {
   width: 44px;
   background: var(--bg-elevated);

@@ -40,6 +40,7 @@ const els = {
 const state = {
   ws: null,
   isConnected: false,
+  isStarting: false,
   isSessionActive: false,
   isMicMuted: false,
   isSpeakerMuted: false,
@@ -393,12 +394,32 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
+async function loadAudioWorkletModule(audioCtx, moduleUrl) {
+  try {
+    await audioCtx.audioWorklet.addModule(moduleUrl);
+  } catch {
+    const resp = await fetch(moduleUrl, { cache: "no-store" });
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch ${moduleUrl} (${resp.status})`);
+    }
+    const code = await resp.text();
+    const blobUrl = URL.createObjectURL(
+      new Blob([code], { type: "application/javascript" })
+    );
+    try {
+      await audioCtx.audioWorklet.addModule(blobUrl);
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
+  }
+}
+
 async function startMicrophone() {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error("Microphone capture is not supported in this browser.");
   }
 
-  state.micStream = await navigator.mediaDevices.getUserMedia({
+  const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       channelCount: 1,
       echoCancellation: true,
@@ -409,14 +430,29 @@ async function startMicrophone() {
   });
 
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  state.micAudioCtx = new AudioCtx();
-  if (state.micAudioCtx.state === "suspended") {
-    await state.micAudioCtx.resume();
-  }
-  await state.micAudioCtx.audioWorklet.addModule("/audio/mic-processor.js");
+  const audioCtx = new AudioCtx();
+  state.micStream = stream;
+  state.micAudioCtx = audioCtx;
 
-  const sourceNode = state.micAudioCtx.createMediaStreamSource(state.micStream);
-  const workletNode = new AudioWorkletNode(state.micAudioCtx, "mic-pcm-processor", {
+  if (audioCtx.state === "suspended") {
+    await audioCtx.resume();
+  }
+  await loadAudioWorkletModule(audioCtx, "/audio/mic-processor.js");
+
+  if (!state.isStarting || state.micAudioCtx !== audioCtx) {
+    for (const track of stream.getTracks()) {
+      track.stop();
+    }
+    try {
+      await audioCtx.close();
+    } catch {
+      // Ignore close error
+    }
+    return;
+  }
+
+  const sourceNode = audioCtx.createMediaStreamSource(stream);
+  const workletNode = new AudioWorkletNode(audioCtx, "mic-pcm-processor", {
     numberOfInputs: 1,
     numberOfOutputs: 1,
     outputChannelCount: [1],
@@ -442,11 +478,11 @@ async function startMicrophone() {
   };
 
   // Chromium requires an active path to destination for AudioWorkletNode.process() to pull frames.
-  const silentGain = state.micAudioCtx.createGain();
+  const silentGain = audioCtx.createGain();
   silentGain.gain.value = 0;
   sourceNode.connect(workletNode);
   workletNode.connect(silentGain);
-  silentGain.connect(state.micAudioCtx.destination);
+  silentGain.connect(audioCtx.destination);
 
   state.micWorkletNode = workletNode;
   state.micSilentGain = silentGain;
@@ -640,7 +676,9 @@ function sendPing() {
 }
 
 async function startSession() {
-  if (state.isSessionActive) return;
+  if (state.isSessionActive || state.isStarting) return;
+  state.isStarting = true;
+  els.btnSession.disabled = true;
   updateConnectionHud("CONNECTING");
 
   try {
@@ -653,6 +691,9 @@ async function startSession() {
     appendSystemMessage(`Unable to start live session: ${err.message}`);
     await stopSession();
     updateConnectionHud("CONNECTION FAILED", { error: true });
+  } finally {
+    state.isStarting = false;
+    els.btnSession.disabled = false;
   }
 }
 

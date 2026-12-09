@@ -14,37 +14,71 @@ export class PcmAudioPlayer {
     this._initPromise = null;
   }
 
+  async _loadWorkletModule(ctx, moduleUrl) {
+    try {
+      await ctx.audioWorklet.addModule(moduleUrl);
+    } catch {
+      const resp = await fetch(moduleUrl, { cache: "no-store" });
+      if (!resp.ok) {
+        throw new Error(`Failed to fetch ${moduleUrl} (${resp.status})`);
+      }
+      const code = await resp.text();
+      const blobUrl = URL.createObjectURL(
+        new Blob([code], { type: "application/javascript" })
+      );
+      try {
+        await ctx.audioWorklet.addModule(blobUrl);
+      } finally {
+        URL.revokeObjectURL(blobUrl);
+      }
+    }
+  }
+
   async init() {
     if (this._initPromise) {
       return this._initPromise;
     }
 
     this._initPromise = (async () => {
-      if (!this.ctx) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        this.ctx = new AudioCtx();
-        this.gainNode = this.ctx.createGain();
-        this.gainNode.gain.value = this.muted ? 0 : 1;
+      try {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AudioCtx();
+          this.gainNode = this.ctx.createGain();
+          this.gainNode.gain.value = this.muted ? 0 : 1;
 
-        this.analyser = this.ctx.createAnalyser();
-        this.analyser.fftSize = 256;
-        this.analyserData = new Uint8Array(this.analyser.frequencyBinCount);
+          this.analyser = this.ctx.createAnalyser();
+          this.analyser.fftSize = 256;
+          this.analyserData = new Uint8Array(this.analyser.frequencyBinCount);
 
-        await this.ctx.audioWorklet.addModule("/audio/playback-processor.js");
-        this.workletNode = new AudioWorkletNode(this.ctx, "pcm-playback-processor", {
-          numberOfInputs: 0,
-          numberOfOutputs: 1,
-          outputChannelCount: [1],
-          processorOptions: { inputSampleRate: this.sampleRate },
-        });
+          await this._loadWorkletModule(this.ctx, "/audio/playback-processor.js");
+          this.workletNode = new AudioWorkletNode(this.ctx, "pcm-playback-processor", {
+            numberOfInputs: 0,
+            numberOfOutputs: 1,
+            outputChannelCount: [1],
+            processorOptions: { inputSampleRate: this.sampleRate },
+          });
 
-        this.workletNode.connect(this.gainNode);
-        this.gainNode.connect(this.analyser);
-        this.analyser.connect(this.ctx.destination);
-      }
+          this.workletNode.connect(this.gainNode);
+          this.gainNode.connect(this.analyser);
+          this.analyser.connect(this.ctx.destination);
+        }
 
-      if (this.ctx.state === "suspended") {
-        await this.ctx.resume();
+        if (this.ctx.state === "suspended") {
+          await this.ctx.resume();
+        }
+      } catch (err) {
+        this._initPromise = null;
+        if (this.ctx) {
+          try {
+            await this.ctx.close();
+          } catch {
+            // Ignore close error
+          }
+          this.ctx = null;
+        }
+        this.workletNode = null;
+        throw err;
       }
     })();
 
