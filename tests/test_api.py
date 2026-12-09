@@ -21,6 +21,9 @@ def test_health_endpoint():
     assert response.json() == {"status": "ok"}
     assert response.headers.get("access-control-allow-origin") == "*"
 
+    head_response = client.head("/health")
+    assert head_response.status_code == 200
+
 
 def test_index_html_served_without_text_inputs():
     response = client.get("/")

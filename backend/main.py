@@ -45,9 +45,9 @@ async def revalidate_frontend_assets(request: Request, call_next) -> Response:
     return response
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 async def health() -> dict[str, str]:
-    """Liveness health check endpoint for Cloud Run and local monitoring."""
+    """Liveness health check endpoint for Render, Cloud Run, and uptime monitors."""
     return {"status": "ok"}
 
 
