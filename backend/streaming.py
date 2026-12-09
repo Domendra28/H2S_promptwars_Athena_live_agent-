@@ -202,9 +202,10 @@ async def run_live_websocket_session(
     run_config = build_run_config()
     disconnect_event = asyncio.Event()
     vision_frames_received = 0
+    audio_chunks_received = 0
 
     async def upstream_loop() -> None:
-        nonlocal vision_frames_received
+        nonlocal vision_frames_received, audio_chunks_received
         try:
             while True:
                 raw_text = await websocket.receive_text()
@@ -213,6 +214,14 @@ async def run_live_websocket_session(
                     immediate_reply = handle_client_message(payload, live_request_queue)
                     if immediate_reply is not None:
                         await websocket.send_json(immediate_reply)
+                    elif isinstance(payload, dict) and payload.get("type") == "audio":
+                        audio_chunks_received += 1
+                        if audio_chunks_received == 1 or audio_chunks_received % 250 == 0:
+                            logger.info(
+                                "Session %s received %d upstream audio chunks",
+                                session_id,
+                                audio_chunks_received,
+                            )
                     elif isinstance(payload, dict) and payload.get("type") == "image":
                         # Forwarded to Gemini Live only; never stored or echoed back to the UI.
                         vision_frames_received += 1

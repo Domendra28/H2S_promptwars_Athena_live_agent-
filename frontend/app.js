@@ -46,6 +46,7 @@ const state = {
   micStream: null,
   micAudioCtx: null,
   micWorkletNode: null,
+  micSilentGain: null,
   micRms: 0,
   messages: 0,
   visionLogs: 0,
@@ -299,10 +300,17 @@ async function startMicrophone() {
 
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   state.micAudioCtx = new AudioCtx();
+  if (state.micAudioCtx.state === "suspended") {
+    await state.micAudioCtx.resume();
+  }
   await state.micAudioCtx.audioWorklet.addModule("/audio/mic-processor.js");
 
   const sourceNode = state.micAudioCtx.createMediaStreamSource(state.micStream);
-  const workletNode = new AudioWorkletNode(state.micAudioCtx, "mic-pcm-processor");
+  const workletNode = new AudioWorkletNode(state.micAudioCtx, "mic-pcm-processor", {
+    numberOfInputs: 1,
+    numberOfOutputs: 1,
+    outputChannelCount: [1],
+  });
 
   workletNode.port.onmessage = (event) => {
     const { pcmBuffer, rms } = event.data || {};
@@ -323,8 +331,15 @@ async function startMicrophone() {
     }
   };
 
+  // Chromium requires an active path to destination for AudioWorkletNode.process() to pull frames.
+  const silentGain = state.micAudioCtx.createGain();
+  silentGain.gain.value = 0;
   sourceNode.connect(workletNode);
+  workletNode.connect(silentGain);
+  silentGain.connect(state.micAudioCtx.destination);
+
   state.micWorkletNode = workletNode;
+  state.micSilentGain = silentGain;
   updateMicUi();
 }
 
@@ -337,6 +352,14 @@ async function stopMicrophone() {
       // Ignore disconnect error
     }
     state.micWorkletNode = null;
+  }
+  if (state.micSilentGain) {
+    try {
+      state.micSilentGain.disconnect();
+    } catch {
+      // Ignore disconnect error
+    }
+    state.micSilentGain = null;
   }
   if (state.micStream) {
     for (const track of state.micStream.getTracks()) {

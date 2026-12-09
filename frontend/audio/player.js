@@ -16,7 +16,7 @@ export class PcmAudioPlayer {
   async init() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new AudioCtx({ sampleRate: this.sampleRate });
+      this.ctx = new AudioCtx();
       this.gainNode = this.ctx.createGain();
       this.gainNode.gain.value = this.muted ? 0 : 1;
 
