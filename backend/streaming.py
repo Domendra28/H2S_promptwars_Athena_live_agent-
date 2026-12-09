@@ -201,8 +201,10 @@ async def run_live_websocket_session(
     live_request_queue = LiveRequestQueue()
     run_config = build_run_config()
     disconnect_event = asyncio.Event()
+    vision_frames_received = 0
 
     async def upstream_loop() -> None:
+        nonlocal vision_frames_received
         try:
             while True:
                 raw_text = await websocket.receive_text()
@@ -211,6 +213,16 @@ async def run_live_websocket_session(
                     immediate_reply = handle_client_message(payload, live_request_queue)
                     if immediate_reply is not None:
                         await websocket.send_json(immediate_reply)
+                    elif isinstance(payload, dict) and payload.get("type") == "image":
+                        # Forwarded to Gemini Live only; never stored or echoed back to the UI.
+                        vision_frames_received += 1
+                        await websocket.send_json(
+                            {
+                                "type": "vision_status",
+                                "mode": payload.get("mode", "snapshot"),
+                                "frames_received": vision_frames_received,
+                            }
+                        )
                 except ValueError as exc:
                     await websocket.send_json({"type": "error", "message": str(exc)})
         except WebSocketDisconnect:

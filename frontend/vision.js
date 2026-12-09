@@ -14,7 +14,6 @@ export class VisionController {
     this.stream = null;
     this.isStreaming = false;
     this.streamTimer = null;
-    this.snapshotCounter = 0;
 
     this.canvasSize = 768;
     this.jpegQuality = 0.75;
@@ -167,14 +166,10 @@ export class VisionController {
 
     const dataUrl = this.canvas.toDataURL("image/jpeg", this.jpegQuality);
     const base64 = dataUrl.split(",", 2)[1] || "";
-    this.snapshotCounter += 1;
-    const filename = `snapshot_${String(this.snapshotCounter).padStart(2, "0")}.jpg`;
 
     return {
       mode,
       base64,
-      dataUrl,
-      filename,
       resolution: `${size}x${size}`,
     };
   }

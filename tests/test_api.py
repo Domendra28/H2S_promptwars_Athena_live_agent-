@@ -33,6 +33,8 @@ def test_index_html_served_without_text_inputs():
     assert "<textarea" not in html.lower()
     assert 'type="text"' not in html.lower()
     assert "type='text'" not in html.lower()
+    assert "CAPTURED SNAPSHOT" not in html
+    assert "snapshot-preview" not in html
 
 
 def test_static_assets_served():
@@ -63,6 +65,17 @@ def test_websocket_handshake_and_ping_pong_offline(monkeypatch):
         ws.send_json({"type": "ping", "ts": 12345.67})
         pong = ws.receive_json()
         assert pong == {"type": "pong", "ts": 12345.67}
+
+        # Upstream image -> forwarded to queue & acknowledged with non-image vision_status
+        valid_jpeg_b64 = base64.b64encode(b"\xff\xd8\xff\xe0\x00\x10JFIF\xff\xd9").decode("ascii")
+        ws.send_json({"type": "image", "data": valid_jpeg_b64, "mode": "snapshot"})
+        vision_status = ws.receive_json()
+        assert vision_status == {
+            "type": "vision_status",
+            "mode": "snapshot",
+            "frames_received": 1,
+        }
+        assert "data" not in vision_status
 
 
 def test_websocket_streams_mocked_adk_events(monkeypatch):

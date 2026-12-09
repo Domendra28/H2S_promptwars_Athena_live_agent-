@@ -268,7 +268,7 @@
 
           <h3 id="engine-status-heading" class="engine-heading">VISION STANDBY</h3>
           <p id="engine-insight" class="engine-insight">
-            Enable CAM or SCREEN and ask naturally. Frames are encoded at 768×768 JPEG for Gemini Live reasoning.
+            Enable CAM or SCREEN and ask naturally. Frames are encoded at 768×768 JPEG and streamed directly to the backend for Gemini Live reasoning without displaying snapshots here.
           </p>
 
           <p class="prompt-examples-label">Voice command examples:</p>
@@ -277,31 +277,6 @@
             <li><span class="chevron" aria-hidden="true">&gt;</span> "Look at my screen and explain this error"</li>
             <li><span class="chevron" aria-hidden="true">&gt;</span> "Read the text on this object"</li>
           </ul>
-        </section>
-
-        <!-- Captured Snapshot Card -->
-        <section class="snapshot-card" aria-label="Captured Snapshot">
-          <div class="snapshot-card-header">
-            <span class="snapshot-title">CAPTURED SNAPSHOT</span>
-            <span id="snapshot-resolution" class="snapshot-meta">768x768</span>
-          </div>
-
-          <div class="snapshot-frame">
-            <img
-              id="snapshot-preview"
-              class="snapshot-preview is-hidden"
-              alt="Latest captured 768x768 vision frame sent to Athena"
-            >
-            <div id="snapshot-placeholder" class="snapshot-placeholder">
-              <span>NO FRAME CAPTURED</span>
-              <small>Press S or Capture Snapshot</small>
-            </div>
-          </div>
-
-          <div class="snapshot-footer">
-            <span id="snapshot-filename" class="snapshot-filename">snapshot_00.jpg</span>
-            <span id="snapshot-mode-tag" class="snapshot-tag">IDLE</span>
-          </div>
         </section>
       </aside>
     </div>

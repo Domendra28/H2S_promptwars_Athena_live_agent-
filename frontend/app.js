@@ -30,11 +30,6 @@ const els = {
   visionModePill: document.getElementById("vision-mode-pill"),
   engineStatusHeading: document.getElementById("engine-status-heading"),
   engineInsight: document.getElementById("engine-insight"),
-  snapshotPreview: document.getElementById("snapshot-preview"),
-  snapshotPlaceholder: document.getElementById("snapshot-placeholder"),
-  snapshotFilename: document.getElementById("snapshot-filename"),
-  snapshotResolution: document.getElementById("snapshot-resolution"),
-  snapshotModeTag: document.getElementById("snapshot-mode-tag"),
 };
 
 const state = {
@@ -61,7 +56,6 @@ const audioPlayer = new PcmAudioPlayer(24000);
 const vision = new VisionController({
   videoEl: els.visionVideo,
   onFrame: (frame) => {
-    updateSnapshotCard(frame);
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       state.ws.send(
         JSON.stringify({
@@ -70,12 +64,10 @@ const vision = new VisionController({
           mode: frame.mode,
         })
       );
-      els.engineStatusHeading.textContent =
-        frame.mode === "stream" ? "LIVE STREAMING · 1 FPS" : "SNAPSHOT TRANSMITTED";
-      els.engineInsight.textContent = `Sent ${frame.filename} (${frame.resolution}) to Gemini Live for visual grounding.`;
     } else {
-      els.engineStatusHeading.textContent = "LOCAL SNAPSHOT READY";
-      els.engineInsight.textContent = `Captured ${frame.filename} (${frame.resolution}). Start LIVE SESSION to stream to Athena.`;
+      els.engineStatusHeading.textContent = "SESSION REQUIRED";
+      els.engineInsight.textContent =
+        "Start LIVE SESSION to stream visual frames directly to the backend for Gemini Live reasoning.";
     }
   },
   onStatusChange: ({ active, source, label }) => {
@@ -203,15 +195,6 @@ function clearTranscript() {
   const bubbles = els.transcriptLog.querySelectorAll(".transcript-bubble");
   bubbles.forEach((node) => node.remove());
   els.transcriptEmpty.classList.remove("is-hidden");
-}
-
-function updateSnapshotCard(frame) {
-  els.snapshotPreview.src = frame.dataUrl;
-  els.snapshotPreview.classList.remove("is-hidden");
-  els.snapshotPlaceholder.classList.add("is-hidden");
-  els.snapshotFilename.textContent = frame.filename;
-  els.snapshotResolution.textContent = frame.resolution;
-  els.snapshotModeTag.textContent = frame.mode === "stream" ? "1 FPS" : "SNAPSHOT";
 }
 
 function arrayBufferToBase64(buffer) {
@@ -353,6 +336,10 @@ function connectWebSocket() {
       if (msg.type === "pong" && typeof msg.ts === "number") {
         state.latencyMs = Math.max(1, Math.round(performance.now() - msg.ts));
         updateConnectionHud("GEMINI LIVE CONNECTED", { connected: true });
+      } else if (msg.type === "vision_status") {
+        els.engineStatusHeading.textContent =
+          msg.mode === "stream" ? "LIVE STREAMING · 1 FPS" : "VISION FRAME PROCESSED";
+        els.engineInsight.textContent = `Backend processed frame #${msg.frames_received} (768×768) for Gemini Live reasoning.`;
       } else if (msg.type === "audio" && msg.data) {
         await audioPlayer.enqueueBase64Pcm(msg.data);
       } else if (msg.type === "transcript") {
@@ -442,10 +429,7 @@ async function resetSession() {
   await stopSession();
   vision.stopAll();
   clearTranscript();
-  els.snapshotPreview.classList.add("is-hidden");
-  els.snapshotPlaceholder.classList.remove("is-hidden");
-  els.snapshotFilename.textContent = "snapshot_00.jpg";
-  els.snapshotModeTag.textContent = "IDLE";
+  els.engineStatusHeading.textContent = "VISION STANDBY";
   els.engineInsight.textContent =
     "Session cleared. Start LIVE SESSION and speak naturally to Athena.";
 }

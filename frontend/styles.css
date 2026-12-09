@@ -588,8 +588,7 @@ body {
   color: #050708;
 }
 
-.engine-card,
-.snapshot-card {
+.engine-card {
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
@@ -655,77 +654,6 @@ body {
 .chevron {
   color: var(--lime-bright);
   font-weight: 800;
-}
-
-/* Snapshot Card */
-.snapshot-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.snapshot-card-header,
-.snapshot-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-}
-
-.snapshot-title {
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: var(--text-primary);
-}
-
-.snapshot-meta,
-.snapshot-filename {
-  color: var(--text-secondary);
-}
-
-.snapshot-tag {
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: var(--lime-tint);
-  border: 1px solid var(--lime-border);
-  color: var(--lime-bright);
-  font-weight: 700;
-  font-size: 0.66rem;
-}
-
-.snapshot-frame {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  background: var(--bg-void);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.snapshot-preview {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.snapshot-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  color: var(--text-secondary);
-}
-
-.snapshot-placeholder small {
-  color: var(--text-muted);
-  font-size: 0.68rem;
 }
 
 /* Responsive fallback for smaller viewports */

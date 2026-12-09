@@ -7,7 +7,7 @@ Real-time multimodal voice-and-vision AI web application built for **PromptWars 
 - **Zero Text-Input Boxes**: There are no `<input type="text">` or `<textarea>` elements anywhere in the interface. Users interact purely through natural duplex voice and live camera or screen-share vision.
 - **Full-Duplex Voice + Barge-In**: Captures 16 kHz mono PCM microphone audio via an `AudioWorklet`, streams it over WebSockets into Google ADK's `LiveRequestQueue`, and plays back 24 kHz PCM responses with immediate queue flushing whenever the user interrupts (`interrupted`).
 - **Live Vision Grounding**: Encodes camera (`getUserMedia`) or screen share (`getDisplayMedia`) frames onto an offscreen `768x768` JPEG canvas—supporting both on-demand snapshots and a capped 1 FPS (`1000 ms`) live stream.
-- **Tactical 3-Panel HUD**: Conversational Log (live input/output transcriptions), User Vision Feed (mirrored cam / unmirrored screen + live audio waveform), and Visual Canvas (active vision telemetry + latest captured `768x768` snapshot).
+- **Tactical 3-Panel HUD**: Conversational Log (live input/output transcriptions), User Vision Feed (mirrored cam / unmirrored screen + live audio waveform), and Visual Canvas (backend-confirmed vision status and insights without displaying user snapshots).
 
 ## Project Structure
 
