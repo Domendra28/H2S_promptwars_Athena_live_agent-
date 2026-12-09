@@ -453,6 +453,7 @@ function connectWebSocket() {
         audioPlayer.clear();
         state.activeBubbles.agent = null;
       } else if (msg.type === "turn_complete") {
+        audioPlayer.flush();
         state.activeBubbles.user = null;
         state.activeBubbles.agent = null;
       } else if (msg.type === "error" && msg.message) {

@@ -1,5 +1,6 @@
 /**
- * Web Audio API 24 kHz 16-bit mono PCM streaming player with barge-in queue flush.
+ * Web Audio API 24 kHz 16-bit mono PCM streaming player backed by a continuous
+ * AudioWorklet ring buffer for gapless playback and instant barge-in flushing.
  */
 export class PcmAudioPlayer {
   constructor(sampleRate = 24000) {
@@ -8,29 +9,46 @@ export class PcmAudioPlayer {
     this.gainNode = null;
     this.analyser = null;
     this.analyserData = null;
-    this.nextStartTime = 0;
-    this.activeSources = new Set();
+    this.workletNode = null;
     this.muted = false;
+    this._initPromise = null;
   }
 
   async init() {
-    if (!this.ctx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new AudioCtx();
-      this.gainNode = this.ctx.createGain();
-      this.gainNode.gain.value = this.muted ? 0 : 1;
-
-      this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 256;
-      this.analyserData = new Uint8Array(this.analyser.frequencyBinCount);
-
-      this.gainNode.connect(this.analyser);
-      this.analyser.connect(this.ctx.destination);
+    if (this._initPromise) {
+      return this._initPromise;
     }
 
-    if (this.ctx.state === "suspended") {
-      await this.ctx.resume();
-    }
+    this._initPromise = (async () => {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AudioCtx();
+        this.gainNode = this.ctx.createGain();
+        this.gainNode.gain.value = this.muted ? 0 : 1;
+
+        this.analyser = this.ctx.createAnalyser();
+        this.analyser.fftSize = 256;
+        this.analyserData = new Uint8Array(this.analyser.frequencyBinCount);
+
+        await this.ctx.audioWorklet.addModule("/audio/playback-processor.js");
+        this.workletNode = new AudioWorkletNode(this.ctx, "pcm-playback-processor", {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+          processorOptions: { inputSampleRate: this.sampleRate },
+        });
+
+        this.workletNode.connect(this.gainNode);
+        this.gainNode.connect(this.analyser);
+        this.analyser.connect(this.ctx.destination);
+      }
+
+      if (this.ctx.state === "suspended") {
+        await this.ctx.resume();
+      }
+    })();
+
+    return this._initPromise;
   }
 
   setMuted(muted) {
@@ -41,11 +59,15 @@ export class PcmAudioPlayer {
   }
 
   /**
-   * Decode base64 16-bit signed little-endian PCM (24 kHz) and schedule playback.
+   * Decode base64 16-bit signed little-endian PCM (24 kHz) and push into the ring buffer.
    */
   async enqueueBase64Pcm(base64Data) {
     if (!base64Data) return;
-    await this.init();
+    if (!this.workletNode) {
+      await this.init();
+    } else if (this.ctx && this.ctx.state === "suspended") {
+      await this.ctx.resume();
+    }
 
     const binaryStr = atob(base64Data);
     const byteLength = binaryStr.length;
@@ -63,48 +85,28 @@ export class PcmAudioPlayer {
       floatSamples[i] = view.getInt16(i * 2, true) / 32768;
     }
 
-    const audioBuffer = this.ctx.createBuffer(1, sampleCount, this.sampleRate);
-    audioBuffer.copyToChannel(floatSamples, 0);
+    const transferBuffer = floatSamples.buffer;
+    this.workletNode.port.postMessage(
+      { type: "samples", buffer: transferBuffer },
+      [transferBuffer]
+    );
+  }
 
-    const source = this.ctx.createBufferSource();
-    source.buffer = audioBuffer;
-    source.connect(this.gainNode);
-
-    const now = this.ctx.currentTime;
-    const startAt = Math.max(now + 0.01, this.nextStartTime);
-    this.nextStartTime = startAt + audioBuffer.duration;
-
-    this.activeSources.add(source);
-    source.onended = () => {
-      this.activeSources.delete(source);
-      try {
-        source.disconnect();
-      } catch {
-        // Ignore already-disconnected node
-      }
-    };
-
-    source.start(startAt);
+  /**
+   * Force playback of any remaining buffered samples at end of turn.
+   */
+  flush() {
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: "flush" });
+    }
   }
 
   /**
    * Immediately flush all queued and playing audio buffers (used on barge-in).
    */
   clear() {
-    for (const source of this.activeSources) {
-      try {
-        source.onended = null;
-        source.stop(0);
-        source.disconnect();
-      } catch {
-        // Ignore if source already stopped
-      }
-    }
-    this.activeSources.clear();
-    if (this.ctx) {
-      this.nextStartTime = this.ctx.currentTime;
-    } else {
-      this.nextStartTime = 0;
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: "clear" });
     }
   }
 
@@ -112,7 +114,7 @@ export class PcmAudioPlayer {
    * Return normalized output RMS level (0..1) for waveform visualization.
    */
   getOutputLevel() {
-    if (!this.analyser || !this.analyserData || this.activeSources.size === 0 || this.muted) {
+    if (!this.analyser || !this.analyserData || this.muted || !this.workletNode) {
       return 0;
     }
     this.analyser.getByteTimeDomainData(this.analyserData);
@@ -126,6 +128,14 @@ export class PcmAudioPlayer {
 
   async close() {
     this.clear();
+    if (this.workletNode) {
+      try {
+        this.workletNode.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      this.workletNode = null;
+    }
     if (this.ctx) {
       try {
         await this.ctx.close();
@@ -136,6 +146,7 @@ export class PcmAudioPlayer {
       this.gainNode = null;
       this.analyser = null;
       this.analyserData = null;
+      this._initPromise = null;
     }
   }
 }

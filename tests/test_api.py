@@ -45,6 +45,7 @@ def test_static_assets_served():
         "/app.js",
         "/vision.js",
         "/audio/mic-processor.js",
+        "/audio/playback-processor.js",
         "/audio/player.js",
     ]
     for path in asset_paths:
