@@ -216,11 +216,18 @@ async def run_live_websocket_session(
                     elif isinstance(payload, dict) and payload.get("type") == "image":
                         # Forwarded to Gemini Live only; never stored or echoed back to the UI.
                         vision_frames_received += 1
+                        mode = payload.get("mode", "snapshot")
+                        status_msg = (
+                            f"Your snapshot is captured (#{vision_frames_received})."
+                            if mode == "snapshot"
+                            else f"Live stream frame #{vision_frames_received} captured."
+                        )
                         await websocket.send_json(
                             {
                                 "type": "vision_status",
-                                "mode": payload.get("mode", "snapshot"),
+                                "mode": mode,
                                 "frames_received": vision_frames_received,
+                                "message": status_msg,
                             }
                         )
                 except ValueError as exc:

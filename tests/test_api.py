@@ -35,6 +35,8 @@ def test_index_html_served_without_text_inputs():
     assert "type='text'" not in html.lower()
     assert "CAPTURED SNAPSHOT" not in html
     assert "snapshot-preview" not in html
+    assert "CAPTURE LOG" in html
+    assert "vision-log-list" in html
 
 
 def test_static_assets_served():
@@ -74,6 +76,7 @@ def test_websocket_handshake_and_ping_pong_offline(monkeypatch):
             "type": "vision_status",
             "mode": "snapshot",
             "frames_received": 1,
+            "message": "Your snapshot is captured (#1).",
         }
         assert "data" not in vision_status
 

@@ -30,6 +30,9 @@ const els = {
   visionModePill: document.getElementById("vision-mode-pill"),
   engineStatusHeading: document.getElementById("engine-status-heading"),
   engineInsight: document.getElementById("engine-insight"),
+  visionLogList: document.getElementById("vision-log-list"),
+  visionLogEmpty: document.getElementById("vision-log-empty"),
+  visionLogCount: document.getElementById("vision-log-count"),
 };
 
 const state = {
@@ -45,6 +48,8 @@ const state = {
   micWorkletNode: null,
   micRms: 0,
   messages: 0,
+  visionLogs: 0,
+  activeStreamLogItem: null,
   activeBubbles: {
     user: null,
     agent: null,
@@ -65,9 +70,15 @@ const vision = new VisionController({
         })
       );
     } else {
-      els.engineStatusHeading.textContent = "SESSION REQUIRED";
+      els.engineStatusHeading.textContent = "SNAPSHOT CAPTURED";
       els.engineInsight.textContent =
-        "Start LIVE SESSION to stream visual frames directly to the backend for Gemini Live reasoning.";
+        "Your snapshot is captured locally. Start LIVE SESSION to send frames to Athena.";
+      appendVisionLog(
+        frame.mode === "snapshot"
+          ? "Your snapshot is captured (768×768). Start LIVE SESSION to send to Athena."
+          : "Local 1 FPS stream active. Start LIVE SESSION to send to Athena.",
+        frame.mode === "stream" ? "stream-local" : "local"
+      );
     }
   },
   onStatusChange: ({ active, source, label }) => {
@@ -195,6 +206,70 @@ function clearTranscript() {
   const bubbles = els.transcriptLog.querySelectorAll(".transcript-bubble");
   bubbles.forEach((node) => node.remove());
   els.transcriptEmpty.classList.remove("is-hidden");
+}
+
+function appendVisionLog(text, kind = "snapshot") {
+  els.visionLogEmpty.classList.add("is-hidden");
+  const isStream = kind === "stream" || kind === "stream-local";
+  const isLocal = kind === "local" || kind === "stream-local";
+  const badgeLabel = kind === "stream" ? "1 FPS" : isLocal ? "LOCAL" : "SNAPSHOT";
+
+  if (isStream && state.activeStreamLogItem) {
+    state.activeStreamLogItem.classList.toggle("is-local", isLocal);
+    state.activeStreamLogItem.querySelector(".vision-log-badge").textContent = badgeLabel;
+    state.activeStreamLogItem.querySelector(".vision-log-time").textContent = formatTimestamp();
+    state.activeStreamLogItem.querySelector(".vision-log-text").textContent = text;
+    return;
+  }
+
+  const item = document.createElement("li");
+  item.className = `vision-log-item${isLocal ? " is-local" : ""}`;
+
+  const meta = document.createElement("div");
+  meta.className = "vision-log-item-meta";
+
+  const badge = document.createElement("span");
+  badge.className = "vision-log-badge";
+  badge.textContent = badgeLabel;
+
+  const time = document.createElement("time");
+  time.className = "vision-log-time";
+  time.textContent = formatTimestamp();
+
+  meta.appendChild(badge);
+  meta.appendChild(time);
+
+  const body = document.createElement("span");
+  body.className = "vision-log-text";
+  body.textContent = text;
+
+  item.appendChild(meta);
+  item.appendChild(body);
+  els.visionLogList.appendChild(item);
+
+  state.visionLogs += 1;
+  els.visionLogCount.textContent = `${state.visionLogs} captured`;
+
+  if (isStream) {
+    state.activeStreamLogItem = item;
+  } else {
+    state.activeStreamLogItem = null;
+  }
+
+  const items = els.visionLogList.querySelectorAll(".vision-log-item");
+  if (items.length > 50) {
+    items[0].remove();
+  }
+  els.visionLogList.scrollTop = els.visionLogList.scrollHeight;
+}
+
+function clearVisionLog() {
+  state.visionLogs = 0;
+  state.activeStreamLogItem = null;
+  els.visionLogCount.textContent = "0 captured";
+  const items = els.visionLogList.querySelectorAll(".vision-log-item");
+  items.forEach((node) => node.remove());
+  els.visionLogEmpty.classList.remove("is-hidden");
 }
 
 function arrayBufferToBase64(buffer) {
@@ -337,9 +412,16 @@ function connectWebSocket() {
         state.latencyMs = Math.max(1, Math.round(performance.now() - msg.ts));
         updateConnectionHud("GEMINI LIVE CONNECTED", { connected: true });
       } else if (msg.type === "vision_status") {
-        els.engineStatusHeading.textContent =
-          msg.mode === "stream" ? "LIVE STREAMING · 1 FPS" : "VISION FRAME PROCESSED";
-        els.engineInsight.textContent = `Backend processed frame #${msg.frames_received} (768×768) for Gemini Live reasoning.`;
+        const isStream = msg.mode === "stream";
+        els.engineStatusHeading.textContent = isStream
+          ? "LIVE STREAMING · 1 FPS"
+          : "SNAPSHOT CAPTURED";
+        els.engineInsight.textContent =
+          msg.message || `Your snapshot is captured (#${msg.frames_received}).`;
+        appendVisionLog(
+          msg.message || `Your snapshot is captured (#${msg.frames_received}).`,
+          isStream ? "stream" : "snapshot"
+        );
       } else if (msg.type === "audio" && msg.data) {
         await audioPlayer.enqueueBase64Pcm(msg.data);
       } else if (msg.type === "transcript") {
@@ -429,6 +511,7 @@ async function resetSession() {
   await stopSession();
   vision.stopAll();
   clearTranscript();
+  clearVisionLog();
   els.engineStatusHeading.textContent = "VISION STANDBY";
   els.engineInsight.textContent =
     "Session cleared. Start LIVE SESSION and speak naturally to Athena.";

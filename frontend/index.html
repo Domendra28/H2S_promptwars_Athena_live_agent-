@@ -278,6 +278,24 @@
             <li><span class="chevron" aria-hidden="true">&gt;</span> "Read the text on this object"</li>
           </ul>
         </section>
+
+        <!-- Visual Capture Log -->
+        <section class="vision-log-card" aria-label="Visual Capture Log">
+          <div class="vision-log-header">
+            <span class="vision-log-title">CAPTURE LOG</span>
+            <span id="vision-log-count" class="message-count">0 captured</span>
+          </div>
+          <ul
+            id="vision-log-list"
+            class="vision-log-list"
+            aria-live="polite"
+            aria-relevant="additions text"
+          >
+            <li id="vision-log-empty" class="vision-log-empty">
+              No snapshots captured yet. Press S or Capture Snapshot.
+            </li>
+          </ul>
+        </section>
       </aside>
     </div>
   </div>
