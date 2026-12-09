@@ -29,6 +29,9 @@ const els = {
   visionModePill: document.getElementById("vision-mode-pill"),
   engineStatusHeading: document.getElementById("engine-status-heading"),
   engineInsight: document.getElementById("engine-insight"),
+  resourceList: document.getElementById("resource-list"),
+  resourceEmpty: document.getElementById("resource-empty"),
+  resourceCount: document.getElementById("resource-count"),
   visionLogList: document.getElementById("vision-log-list"),
   visionLogEmpty: document.getElementById("vision-log-empty"),
   visionLogCount: document.getElementById("vision-log-count"),
@@ -49,6 +52,7 @@ const state = {
   micRms: 0,
   messages: 0,
   visionLogs: 0,
+  resources: 0,
   activeStreamLogItem: null,
   activeBubbles: {
     user: null,
@@ -288,6 +292,97 @@ function clearVisionLog() {
   els.visionLogEmpty.classList.remove("is-hidden");
 }
 
+function isSafeHttpUrl(url) {
+  return typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"));
+}
+
+function appendResourceLink({ title, url, description = "", category = "reference" }) {
+  if (!isSafeHttpUrl(url)) return;
+
+  els.resourceEmpty.classList.add("is-hidden");
+  const item = document.createElement("li");
+  item.className = "resource-item";
+
+  const meta = document.createElement("div");
+  meta.className = "resource-item-meta";
+
+  const catEl = document.createElement("span");
+  catEl.className = "resource-category";
+  catEl.textContent = category || "reference";
+
+  const timeEl = document.createElement("time");
+  timeEl.textContent = formatTimestamp();
+
+  meta.appendChild(catEl);
+  meta.appendChild(timeEl);
+
+  const linkEl = document.createElement("a");
+  linkEl.className = "resource-link";
+  linkEl.href = url;
+  linkEl.target = "_blank";
+  linkEl.rel = "noopener noreferrer";
+  linkEl.textContent = `${title || url} ↗`;
+
+  item.appendChild(meta);
+  item.appendChild(linkEl);
+
+  if (description) {
+    const descEl = document.createElement("p");
+    descEl.className = "resource-desc";
+    descEl.textContent = description;
+    item.appendChild(descEl);
+  }
+
+  const urlEl = document.createElement("span");
+  urlEl.className = "resource-url-preview";
+  urlEl.textContent = url;
+  item.appendChild(urlEl);
+
+  els.resourceList.appendChild(item);
+  state.resources += 1;
+  els.resourceCount.textContent = `${state.resources} ${state.resources === 1 ? "link" : "links"}`;
+  els.resourceList.scrollTop = els.resourceList.scrollHeight;
+
+  // Also pin a clickable link card inside the Conversational Log chat
+  els.transcriptEmpty.classList.add("is-hidden");
+  const bubble = createBubbleElement("agent", "Athena · Resource", description || title || url);
+  const chatLink = document.createElement("a");
+  chatLink.className = "chat-resource-link";
+  chatLink.href = url;
+  chatLink.target = "_blank";
+  chatLink.rel = "noopener noreferrer";
+  chatLink.textContent = `${title || url} ↗`;
+  bubble.appendChild(chatLink);
+  els.transcriptLog.appendChild(bubble);
+  state.messages += 1;
+  updateMessageCount();
+  els.transcriptLog.scrollTop = els.transcriptLog.scrollHeight;
+
+  els.engineStatusHeading.textContent = "RESOURCE PINNED";
+  els.engineInsight.textContent = `Pinned "${title || url}" in Visual Canvas and Conversational Log.`;
+}
+
+function clearResources() {
+  state.resources = 0;
+  els.resourceCount.textContent = "0 links";
+  const items = els.resourceList.querySelectorAll(".resource-item");
+  items.forEach((node) => node.remove());
+  els.resourceEmpty.classList.remove("is-hidden");
+}
+
+function handleToolEvent(tool, data) {
+  if (!data || typeof data !== "object") return;
+  if (tool === "gcp_assistant") {
+    els.engineStatusHeading.textContent = `GCP · ${String(data.service || "CLOUD").toUpperCase()}`;
+    els.engineInsight.textContent = data.summary || "Checked Google Cloud Platform reference.";
+  } else if (tool === "learning_assistant") {
+    const progress = data.progress || {};
+    const studied = Array.isArray(progress.topics_studied) ? progress.topics_studied.length : 0;
+    els.engineStatusHeading.textContent = `LEARNING · ${String(data.mode || "STUDY").toUpperCase()}`;
+    els.engineInsight.textContent = `Topic: ${data.topic || "General"} (${studied} topics studied · ${progress.quizzes_started || 0} quizzes).`;
+  }
+}
+
 function arrayBufferToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
   let binary = "";
@@ -471,6 +566,10 @@ function connectWebSocket() {
           msg.message || `Your snapshot is captured (#${msg.frames_received}).`,
           isStream ? "stream" : "snapshot"
         );
+      } else if (msg.type === "resource_link") {
+        appendResourceLink(msg);
+      } else if (msg.type === "tool_event") {
+        handleToolEvent(msg.tool, msg.data);
       } else if (msg.type === "audio" && msg.data) {
         await audioPlayer.enqueueBase64Pcm(msg.data);
       } else if (msg.type === "transcript") {
@@ -562,6 +661,7 @@ async function resetSession() {
   vision.stopAll();
   clearTranscript();
   clearVisionLog();
+  clearResources();
   els.engineStatusHeading.textContent = "VISION STANDBY";
   els.engineInsight.textContent =
     "Session cleared. Start LIVE SESSION and speak naturally to Athena.";

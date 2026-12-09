@@ -38,6 +38,8 @@ def test_index_html_served_without_text_inputs():
     assert 'id="btn-snapshot"' not in html
     assert "CAPTURE LOG" in html
     assert "vision-log-list" in html
+    assert "RESOURCES &amp; LINKS" in html
+    assert "resource-list" in html
 
 
 def test_static_assets_served():
@@ -141,7 +143,8 @@ def test_websocket_streams_mocked_adk_events(monkeypatch):
                             inline_data=SimpleNamespace(
                                 mime_type="audio/pcm;rate=24000",
                                 data=pcm_chunk,
-                            )
+                            ),
+                            function_response=None,
                         )
                     ]
                 ),

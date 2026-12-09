@@ -158,6 +158,54 @@ def test_serialize_adk_event_handles_interrupted_transcript_and_audio():
     }
 
 
+def test_serialize_adk_event_handles_tool_responses():
+    event = SimpleNamespace(
+        interrupted=False,
+        input_transcription=None,
+        output_transcription=None,
+        content=SimpleNamespace(
+            parts=[
+                SimpleNamespace(
+                    inline_data=None,
+                    function_response=SimpleNamespace(
+                        name="send_resource_link",
+                        response={
+                            "status": "sent",
+                            "title": "Cloud Run Docs",
+                            "url": "https://cloud.google.com/run/docs",
+                            "description": "Serverless containers",
+                            "category": "docs",
+                        },
+                    ),
+                ),
+                SimpleNamespace(
+                    inline_data=None,
+                    function_response=SimpleNamespace(
+                        name="learning_assistant",
+                        response={"status": "ok", "mode": "quiz", "topic": "GKE"},
+                    ),
+                ),
+            ]
+        ),
+        error_message=None,
+        turn_complete=False,
+    )
+
+    frames = serialize_adk_event(event)
+    assert frames[0] == {
+        "type": "resource_link",
+        "title": "Cloud Run Docs",
+        "url": "https://cloud.google.com/run/docs",
+        "description": "Serverless containers",
+        "category": "docs",
+    }
+    assert frames[1] == {
+        "type": "tool_event",
+        "tool": "learning_assistant",
+        "data": {"status": "ok", "mode": "quiz", "topic": "GKE"},
+    }
+
+
 def test_modern_gemini_live_detection_includes_gemini_4_live():
     assert model_name_utils._is_gemini_3_x_live("gemini-4-live") is True
     assert model_name_utils._is_gemini_3_x_live("gemini-3.0-live") is True

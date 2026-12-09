@@ -656,17 +656,120 @@ body {
   font-weight: 800;
 }
 
-/* Visual Capture Log */
-.vision-log-card {
-  flex: 1;
-  min-height: 0;
+/* Resource Links Card */
+.resource-card {
+  flex: 1.1;
+  min-height: 120px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
-  padding: 14px;
+  padding: 12px 14px;
+}
+
+.resource-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.resource-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  border-radius: 4px;
+  background: var(--bg-card);
+  border: 1px solid var(--lime-border);
+}
+
+.resource-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: var(--text-secondary);
+}
+
+.resource-category {
+  text-transform: uppercase;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--lime-bright);
+}
+
+.resource-link {
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  word-break: break-word;
+}
+
+.resource-link:hover {
+  color: var(--lime-bright);
+  text-decoration: underline;
+}
+
+.resource-desc {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.resource-url-preview {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--lime-core);
+  word-break: break-all;
+}
+
+.chat-resource-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 3px;
+  background: rgba(163, 230, 53, 0.12);
+  border: 1px solid var(--lime-border);
+  color: var(--lime-bright);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-decoration: none;
+  word-break: break-all;
+}
+
+.chat-resource-link:hover {
+  background: rgba(163, 230, 53, 0.2);
+  text-decoration: underline;
+}
+
+/* Visual Capture Log */
+.vision-log-card {
+  flex: 0.9;
+  min-height: 100px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 12px 14px;
 }
 
 .vision-log-header {

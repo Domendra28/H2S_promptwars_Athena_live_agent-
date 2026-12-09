@@ -200,6 +200,28 @@ def serialize_adk_event(event: Event) -> list[dict[str, Any]]:
                 encoded_audio = base64.b64encode(inline_data.data).decode("ascii")
                 frames.append({"type": "audio", "data": encoded_audio})
 
+            func_resp = getattr(part, "function_response", None)
+            if func_resp and getattr(func_resp, "name", None):
+                resp = getattr(func_resp, "response", None) or {}
+                if func_resp.name == "send_resource_link" and resp.get("status") == "sent":
+                    frames.append(
+                        {
+                            "type": "resource_link",
+                            "title": resp.get("title", ""),
+                            "url": resp.get("url", ""),
+                            "description": resp.get("description", ""),
+                            "category": resp.get("category", "reference"),
+                        }
+                    )
+                elif func_resp.name in ("gcp_assistant", "learning_assistant"):
+                    frames.append(
+                        {
+                            "type": "tool_event",
+                            "tool": func_resp.name,
+                            "data": resp,
+                        }
+                    )
+
     if getattr(event, "error_message", None):
         frames.append({"type": "error", "message": event.error_message})
 

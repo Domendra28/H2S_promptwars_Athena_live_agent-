@@ -259,9 +259,27 @@
 
           <p class="prompt-examples-label">Voice command examples:</p>
           <ul class="prompt-examples">
+            <li><span class="chevron" aria-hidden="true">&gt;</span> "Send me the Cloud Run documentation link"</li>
+            <li><span class="chevron" aria-hidden="true">&gt;</span> "Quiz me on Kubernetes pods and services"</li>
             <li><span class="chevron" aria-hidden="true">&gt;</span> "What am I holding right now?"</li>
-            <li><span class="chevron" aria-hidden="true">&gt;</span> "Look at my screen and explain this error"</li>
-            <li><span class="chevron" aria-hidden="true">&gt;</span> "Read the text on this object"</li>
+          </ul>
+        </section>
+
+        <!-- Clickable Resource Links & Reference Materials -->
+        <section class="resource-card" aria-label="Resources and Reference Links">
+          <div class="vision-log-header">
+            <span class="vision-log-title">RESOURCES &amp; LINKS</span>
+            <span id="resource-count" class="message-count">0 links</span>
+          </div>
+          <ul
+            id="resource-list"
+            class="resource-list"
+            aria-live="polite"
+            aria-relevant="additions text"
+          >
+            <li id="resource-empty" class="vision-log-empty">
+              Ask Athena for GCP docs, pricing, study links, or references to pin clickable links here.
+            </li>
           </ul>
         </section>
 
