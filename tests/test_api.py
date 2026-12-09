@@ -16,9 +16,10 @@ client = TestClient(app)
 
 
 def test_health_endpoint():
-    response = client.get("/health")
+    response = client.get("/health", headers={"Origin": "https://example.netlify.app"})
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+    assert response.headers.get("access-control-allow-origin") == "*"
 
 
 def test_index_html_served_without_text_inputs():
@@ -44,6 +45,7 @@ def test_index_html_served_without_text_inputs():
 
 def test_static_assets_served():
     asset_paths = [
+        "/config.js",
         "/styles.css",
         "/app.js",
         "/vision.js",

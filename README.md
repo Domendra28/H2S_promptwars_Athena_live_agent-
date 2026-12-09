@@ -94,3 +94,13 @@ Build and run the container locally or deploy directly to Google Cloud Run:
 docker build -t athena-vision-live .
 docker run --rm -p 8080:8080 -e GOOGLE_API_KEY=your_key_here athena-vision-live
 ```
+
+## Split Deployment: Netlify (Frontend) + Render (Backend)
+
+1. **Deploy Backend on Render** using [render.yaml](render.yaml):
+   - Create a Web Service from this repo (or Blueprint deploy), set `GOOGLE_API_KEY` in Render environment variables, and verify `/health` returns `{"status": "ok"}`.
+2. **Deploy Frontend on Netlify** using [netlify.toml](netlify.toml):
+   - Connect the same repo to Netlify (`publish = "frontend"`).
+   - Set Netlify environment variable `ATHENA_BACKEND_URL` to your Render URL (for example `https://athena-vision-live-backend.onrender.com`); the build command writes it into `frontend/config.js`.
+   - Locally or on single-origin hosting, `ATHENA_BACKEND_URL` defaults to `""` and connects to the current host.
+

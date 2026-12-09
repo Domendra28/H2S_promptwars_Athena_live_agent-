@@ -517,9 +517,30 @@ function updateSessionUi() {
   updateMicUi();
 }
 
+function resolveWebSocketUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const override = (params.get("backend") || window.ATHENA_BACKEND_URL || "").trim();
+
+  if (!override) {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}/ws/live`;
+  }
+
+  let normalized = override.replace(/\/+$/, "");
+  if (normalized.startsWith("https://")) {
+    normalized = `wss://${normalized.slice("https://".length)}`;
+  } else if (normalized.startsWith("http://")) {
+    normalized = `ws://${normalized.slice("http://".length)}`;
+  } else if (!normalized.startsWith("wss://") && !normalized.startsWith("ws://")) {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    normalized = `${proto}//${normalized}`;
+  }
+
+  return normalized.endsWith("/ws/live") ? normalized : `${normalized}/ws/live`;
+}
+
 function connectWebSocket() {
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = `${proto}//${window.location.host}/ws/live`;
+  const wsUrl = resolveWebSocketUrl();
 
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl);
@@ -589,7 +610,11 @@ function connectWebSocket() {
 
     ws.onerror = () => {
       if (!state.isConnected) {
-        reject(new Error("WebSocket connection failed."));
+        reject(
+          new Error(
+            `WebSocket connection to ${wsUrl} failed. If hosted on Render free tier, wait ~30s for wake-up and retry.`
+          )
+        );
       }
     };
 
