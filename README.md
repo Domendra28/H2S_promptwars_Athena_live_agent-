@@ -20,7 +20,8 @@ vision-live-agent/
 ├── backend/
 │   ├── main.py                    # FastAPI app, /ws/live WebSocket, GET/HEAD /health, security headers, static serving
 │   ├── agent.py                   # Google ADK Agent (Gemini Live model, instructions & tool wiring)
-│   ├── streaming.py               # RunConfig, LiveRequestQueue, validation, vision_state & ADK event bridge
+│   ├── streaming.py               # Bidirectional WebSocket session orchestration & vision_state gating
+│   ├── protocol.py                # Payload validation, Blob creation, RunConfig & ADK event serialization
 │   ├── tools.py                   # gcp_assistant, learning_assistant, send_resource_link tools
 │   ├── requirements.txt           # fastapi, uvicorn[standard], google-adk, python-dotenv, pytest, httpx
 │   └── .env.example               # GOOGLE_API_KEY, GOOGLE_GENAI_USE_VERTEXAI, GEMINI_LIVE_MODEL

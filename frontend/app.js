@@ -1,9 +1,9 @@
 import { PcmAudioPlayer } from "/audio/player.js";
 import { loadAudioWorkletModule } from "/audio/worklet-loader.js";
-import { createUiController } from "/ui.js";
+import { TacticalUi } from "/ui.js";
 import { VisionController } from "/vision.js";
 
-const ui = createUiController();
+const ui = new TacticalUi();
 const audioPlayer = new PcmAudioPlayer(24000);
 
 const state = {
@@ -40,12 +40,11 @@ const vision = new VisionController({
       "SNAPSHOT CAPTURED",
       "Your snapshot is captured locally. Start LIVE SESSION to send frames to Athena."
     );
-    ui.appendVisionLog(
+    const msg =
       frame.mode === "snapshot"
         ? "Your snapshot is captured (768×768). Start LIVE SESSION to send to Athena."
-        : "Local 1 FPS stream active. Start LIVE SESSION to send to Athena.",
-      frame.mode === "stream" ? "stream-local" : "local"
-    );
+        : "Local 1 FPS stream active. Start LIVE SESSION to send to Athena.";
+    ui.appendVisionLog(msg, frame.mode === "stream" ? "stream-local" : "local");
   },
   onStatusChange: (status) => {
     ui.setVisionSourceUi(status);
@@ -55,12 +54,8 @@ const vision = new VisionController({
       source: status.source,
     });
   },
-  onStreamChange: (streaming) => {
-    ui.setStreamModeUi(streaming);
-  },
-  onError: (msg) => {
-    ui.appendSystemMessage(msg);
-  },
+  onStreamChange: (streaming) => ui.setStreamModeUi(streaming),
+  onError: (msg) => ui.appendSystemMessage(msg),
 });
 
 function arrayBufferToBase64(buffer) {
@@ -71,6 +66,15 @@ function arrayBufferToBase64(buffer) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+async function cleanupAbortedMic(stream, audioCtx) {
+  stream.getTracks().forEach((track) => track.stop());
+  try {
+    await audioCtx.close();
+  } catch {
+    // Ignore close error on aborted startup
+  }
 }
 
 async function startMicrophone() {
@@ -99,12 +103,7 @@ async function startMicrophone() {
   await loadAudioWorkletModule(audioCtx, "/audio/mic-processor.js");
 
   if (!state.isStarting || state.micAudioCtx !== audioCtx) {
-    stream.getTracks().forEach((track) => track.stop());
-    try {
-      await audioCtx.close();
-    } catch {
-      // Ignore close error if startup was cancelled
-    }
+    await cleanupAbortedMic(stream, audioCtx);
     return;
   }
 
@@ -123,7 +122,7 @@ async function startMicrophone() {
     }
   };
 
-  // Chromium requires an active path to destination for AudioWorkletNode.process() to pull frames.
+  // Chromium requires an active path to destination for AudioWorkletNode.process() to pull.
   const silentGain = audioCtx.createGain();
   silentGain.gain.value = 0;
   sourceNode.connect(workletNode);
@@ -176,6 +175,48 @@ function sendPing() {
   sendWsJson({ type: "ping", ts: performance.now() });
 }
 
+function handleVisionStatusMsg(msg) {
+  if (msg.mode === "off" || msg.mode === "on") {
+    ui.appendVisionLog(msg.message, "local");
+    return;
+  }
+  const isStream = msg.mode === "stream";
+  const text = msg.message || `Your snapshot is captured (#${msg.frames_received}).`;
+  ui.setEngineStatus(isStream ? "LIVE STREAMING · 1 FPS" : "SNAPSHOT CAPTURED", text);
+  ui.appendVisionLog(text, isStream ? "stream" : "snapshot");
+}
+
+const SERVER_MESSAGE_HANDLERS = {
+  pong: (msg) => {
+    if (typeof msg.ts !== "number") return;
+    state.latencyMs = Math.max(1, Math.round(performance.now() - msg.ts));
+    ui.updateConnectionHud("GEMINI LIVE CONNECTED", state.latencyMs, { connected: true });
+  },
+  vision_status: handleVisionStatusMsg,
+  resource_link: (msg) => ui.appendResourceLink(msg),
+  tool_event: (msg) => ui.handleToolEvent(msg.tool, msg.data),
+  audio: async (msg) => {
+    if (msg.data) await audioPlayer.enqueueBase64Pcm(msg.data);
+  },
+  transcript: (msg) => {
+    const role = msg.role === "user" ? "user" : "agent";
+    ui.appendTranscript(role, msg.text, Boolean(msg.finished));
+  },
+  interrupted: () => {
+    audioPlayer.clear();
+    ui.clearAgentBubble();
+  },
+  turn_complete: () => {
+    audioPlayer.flush();
+    ui.finalizeTurns();
+  },
+  error: (msg) => {
+    if (!msg.message) return;
+    ui.updateConnectionHud("SESSION ERROR", state.latencyMs, { error: true });
+    ui.appendSystemMessage(msg.message);
+  },
+};
+
 async function handleServerMessage(rawData) {
   let msg;
   try {
@@ -183,57 +224,9 @@ async function handleServerMessage(rawData) {
   } catch {
     return;
   }
-
-  switch (msg.type) {
-    case "pong":
-      if (typeof msg.ts === "number") {
-        state.latencyMs = Math.max(1, Math.round(performance.now() - msg.ts));
-        ui.updateConnectionHud("GEMINI LIVE CONNECTED", state.latencyMs, { connected: true });
-      }
-      break;
-    case "vision_status":
-      if (msg.mode === "off" || msg.mode === "on") {
-        ui.appendVisionLog(msg.message, "local");
-      } else {
-        const isStream = msg.mode === "stream";
-        ui.setEngineStatus(
-          isStream ? "LIVE STREAMING · 1 FPS" : "SNAPSHOT CAPTURED",
-          msg.message || `Your snapshot is captured (#${msg.frames_received}).`
-        );
-        ui.appendVisionLog(
-          msg.message || `Your snapshot is captured (#${msg.frames_received}).`,
-          isStream ? "stream" : "snapshot"
-        );
-      }
-      break;
-    case "resource_link":
-      ui.appendResourceLink(msg);
-      break;
-    case "tool_event":
-      ui.handleToolEvent(msg.tool, msg.data);
-      break;
-    case "audio":
-      if (msg.data) await audioPlayer.enqueueBase64Pcm(msg.data);
-      break;
-    case "transcript":
-      ui.appendTranscript(msg.role === "user" ? "user" : "agent", msg.text, Boolean(msg.finished));
-      break;
-    case "interrupted":
-      audioPlayer.clear();
-      ui.clearAgentBubble();
-      break;
-    case "turn_complete":
-      audioPlayer.flush();
-      ui.finalizeTurns();
-      break;
-    case "error":
-      if (msg.message) {
-        ui.updateConnectionHud("SESSION ERROR", state.latencyMs, { error: true });
-        ui.appendSystemMessage(msg.message);
-      }
-      break;
-    default:
-      break;
+  const handler = SERVER_MESSAGE_HANDLERS[msg?.type];
+  if (handler) {
+    await handler(msg);
   }
 }
 
@@ -283,7 +276,7 @@ function connectWebSocket() {
       if (!state.isConnected) {
         reject(
           new Error(
-            "WebSocket connection failed. If hosted on Render free tier, wait ~30s for wake-up and retry."
+            "WebSocket connection failed. If hosted on Render free tier, wait ~30s and retry."
           )
         );
       }
@@ -376,7 +369,7 @@ ui.els.btnSpeaker.addEventListener("click", () => {
 ui.els.btnStream.addEventListener("click", () => vision.toggleStream());
 ui.els.btnSourceCam.addEventListener("click", () => vision.setSource("cam"));
 ui.els.btnSourceScreen.addEventListener("click", () => vision.setSource("screen"));
-ui.els.btnClearLog.addEventListener("click", ui.clearTranscript);
+ui.els.btnClearLog.addEventListener("click", () => ui.clearTranscript());
 ui.els.btnClearSession.addEventListener("click", resetSession);
 
 document.addEventListener("keydown", (event) => {

@@ -44,12 +44,13 @@ async def apply_security_and_cache_headers(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
-    """Attach defensive security headers and cache revalidation on frontend assets."""
+    """Attach defensive security headers and cache revalidation on static files."""
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    if request.url.path == "/" or request.url.path.endswith(_CACHE_REVALIDATE_EXTS):
+    path = request.url.path
+    if path == "/" or path.endswith(_CACHE_REVALIDATE_EXTS):
         response.headers.setdefault("Cache-Control", "no-cache")
     return response
 

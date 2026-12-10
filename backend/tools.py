@@ -11,70 +11,98 @@ from google.adk.tools import ToolContext
 _GCP_CATALOG: dict[str, dict[str, str]] = {
     "cloud run": {
         "service": "Cloud Run",
-        "summary": "Fully managed serverless platform for running stateless or WebSocket containers with scale-to-zero.",
+        "summary": (
+            "Fully managed serverless platform for running stateless or "
+            "WebSocket containers with scale-to-zero."
+        ),
         "docs_url": "https://cloud.google.com/run/docs",
         "pricing_url": "https://cloud.google.com/run/pricing",
         "gcloud_hint": "gcloud run services list --platform=managed",
     },
     "bigquery": {
         "service": "BigQuery",
-        "summary": "Serverless, petabyte-scale enterprise data warehouse with built-in ML and BI Engine.",
+        "summary": (
+            "Serverless, petabyte-scale enterprise data warehouse with "
+            "built-in ML and BI Engine."
+        ),
         "docs_url": "https://cloud.google.com/bigquery/docs",
         "pricing_url": "https://cloud.google.com/bigquery/pricing",
         "gcloud_hint": "bq ls",
     },
     "gke": {
         "service": "Google Kubernetes Engine (GKE)",
-        "summary": "Managed Kubernetes service supporting Autopilot (serverless nodes) and Standard clusters.",
+        "summary": (
+            "Managed Kubernetes service supporting Autopilot (serverless "
+            "nodes) and Standard clusters."
+        ),
         "docs_url": "https://cloud.google.com/kubernetes-engine/docs",
         "pricing_url": "https://cloud.google.com/kubernetes-engine/pricing",
         "gcloud_hint": "gcloud container clusters list",
     },
     "kubernetes": {
         "service": "Google Kubernetes Engine (GKE)",
-        "summary": "Managed Kubernetes service supporting Autopilot and Standard clusters.",
+        "summary": (
+            "Managed Kubernetes service supporting Autopilot and Standard clusters."
+        ),
         "docs_url": "https://cloud.google.com/kubernetes-engine/docs",
         "pricing_url": "https://cloud.google.com/kubernetes-engine/pricing",
         "gcloud_hint": "gcloud container clusters list",
     },
     "cloud storage": {
         "service": "Cloud Storage",
-        "summary": "Unified object storage with Standard, Nearline, Coldline, and Archive classes.",
+        "summary": (
+            "Unified object storage with Standard, Nearline, Coldline, and "
+            "Archive classes."
+        ),
         "docs_url": "https://cloud.google.com/storage/docs",
         "pricing_url": "https://cloud.google.com/storage/pricing",
         "gcloud_hint": "gcloud storage buckets list",
     },
     "vertex ai": {
         "service": "Vertex AI",
-        "summary": "Unified Google Cloud AI platform for Gemini models, Agent Engine, tuning, and MLOps.",
+        "summary": (
+            "Unified Google Cloud AI platform for Gemini models, Agent "
+            "Engine, tuning, and MLOps."
+        ),
         "docs_url": "https://cloud.google.com/vertex-ai/docs",
         "pricing_url": "https://cloud.google.com/vertex-ai/pricing",
         "gcloud_hint": "gcloud ai models list --region=us-central1",
     },
     "compute engine": {
         "service": "Compute Engine",
-        "summary": "Configurable virtual machines running on Google's global infrastructure.",
+        "summary": (
+            "Configurable virtual machines running on Google's global "
+            "infrastructure."
+        ),
         "docs_url": "https://cloud.google.com/compute/docs",
         "pricing_url": "https://cloud.google.com/compute/pricing",
         "gcloud_hint": "gcloud compute instances list",
     },
     "iam": {
         "service": "Cloud IAM",
-        "summary": "Fine-grained identity and access management for Google Cloud resources.",
+        "summary": (
+            "Fine-grained identity and access management for Google Cloud resources."
+        ),
         "docs_url": "https://cloud.google.com/iam/docs",
         "pricing_url": "https://cloud.google.com/iam/pricing",
         "gcloud_hint": "gcloud projects get-iam-policy PROJECT_ID",
     },
     "firestore": {
         "service": "Cloud Firestore",
-        "summary": "Serverless NoSQL document database with real-time sync and strong consistency.",
+        "summary": (
+            "Serverless NoSQL document database with real-time sync and "
+            "strong consistency."
+        ),
         "docs_url": "https://cloud.google.com/firestore/docs",
         "pricing_url": "https://cloud.google.com/firestore/pricing",
         "gcloud_hint": "gcloud firestore databases list",
     },
     "cloud sql": {
         "service": "Cloud SQL",
-        "summary": "Fully managed relational database service for PostgreSQL, MySQL, and SQL Server.",
+        "summary": (
+            "Fully managed relational database service for PostgreSQL, MySQL, "
+            "and SQL Server."
+        ),
         "docs_url": "https://cloud.google.com/sql/docs",
         "pricing_url": "https://cloud.google.com/sql/pricing",
         "gcloud_hint": "gcloud sql instances list",
@@ -86,12 +114,30 @@ _GCP_INCIDENTS_JSON = "https://status.cloud.google.com/incidents.json"
 _GCP_PRICING_CALCULATOR = "https://cloud.google.com/products/calculator"
 
 _LEARNING_GUIDANCE: dict[str, str] = {
-    "explain": "Give a clear, intuitive explanation at the requested difficulty, then ask one brief check-for-understanding question.",
-    "breakdown": "Break the topic into 3-4 small building blocks in plain spoken language without overwhelming jargon.",
-    "quiz": "Ask ONE focused quiz question on the topic and wait for the user's spoken answer before revealing the answer.",
-    "check_answer": "Evaluate the user's answer encouragingly, highlight what was right, gently correct any gap, and offer the next step.",
-    "grade": "Evaluate the user's answer encouragingly, highlight what was right, gently correct any gap, and offer the next step.",
-    "progress": "Summarize the user's session learning progress clearly and suggest a natural next topic or review quiz.",
+    "explain": (
+        "Give a clear, intuitive explanation at the requested difficulty, "
+        "then ask one brief check-for-understanding question."
+    ),
+    "breakdown": (
+        "Break the topic into 3-4 small building blocks in plain spoken "
+        "language without overwhelming jargon."
+    ),
+    "quiz": (
+        "Ask ONE focused quiz question on the topic and wait for the user's "
+        "spoken answer before revealing the answer."
+    ),
+    "check_answer": (
+        "Evaluate the user's answer encouragingly, highlight what was right, "
+        "gently correct any gap, and offer the next step."
+    ),
+    "grade": (
+        "Evaluate the user's answer encouragingly, highlight what was right, "
+        "gently correct any gap, and offer the next step."
+    ),
+    "progress": (
+        "Summarize the user's session learning progress clearly and suggest "
+        "a natural next topic or review quiz."
+    ),
 }
 
 
@@ -138,7 +184,8 @@ def _attach_status_fields(result: dict[str, Any]) -> None:
 
     result["live_status_checked"] = False
     result["status_note"] = (
-        "Live status feed could not be reached right now; check https://status.cloud.google.com/ directly."
+        "Live status feed could not be reached right now; check "
+        "https://status.cloud.google.com/ directly."
     )
 
 
@@ -150,7 +197,8 @@ def _attach_account_fields(
     result["account_access"] = "unavailable_in_sandbox"
     result["account_note"] = (
         "No live GCP project credentials are connected in this session. "
-        "Run the suggested gcloud CLI command locally or check the Google Cloud Console."
+        "Run the suggested gcloud CLI command locally or check the Google "
+        "Cloud Console."
     )
     result["suggested_command"] = (
         matched_entry["gcloud_hint"]
@@ -160,11 +208,11 @@ def _attach_account_fields(
 
 
 def gcp_assistant(query: str, topic: str = "general") -> dict[str, Any]:
-    """Look up Google Cloud Platform (GCP) documentation, pricing, service status, or CLI guidance.
+    """Look up GCP documentation, pricing, service status, or CLI guidance.
 
     Args:
-        query: The user's GCP question or service name (e.g. 'Cloud Run pricing', 'BigQuery docs').
-        topic: Category hint ('docs', 'pricing', 'status', 'account', 'architecture', or 'general').
+        query: User GCP question or service name (e.g. 'Cloud Run pricing').
+        topic: Hint ('docs', 'pricing', 'status', 'account', or 'general').
     """
     q_lower = (query or "").strip().lower()
     topic_norm = (topic or "general").strip().lower()
@@ -243,12 +291,12 @@ def learning_assistant(
     difficulty: str = "intermediate",
     tool_context: ToolContext | None = None,
 ) -> dict[str, Any]:
-    """Assist the user with studying, quizzing, concept breakdowns, and learning progress tracking.
+    """Assist with studying, quizzing, breakdowns, and learning progress tracking.
 
     Args:
-        mode: One of 'explain', 'breakdown', 'quiz', 'check_answer', or 'progress'.
-        topic: Subject or concept being studied (e.g. 'Kubernetes pods', 'Asyncio event loop').
-        user_answer: Optional answer provided by the user when mode is 'check_answer'.
+        mode: One of 'explain', 'breakdown', 'quiz', 'check_answer', 'progress'.
+        topic: Subject or concept being studied (e.g. 'Kubernetes pods').
+        user_answer: Optional user answer when mode is 'check_answer'.
         difficulty: Target depth ('beginner', 'intermediate', or 'advanced').
     """
     mode_norm = (mode or "explain").strip().lower()
@@ -275,13 +323,13 @@ def send_resource_link(
     description: str = "",
     category: str = "reference",
 ) -> dict[str, Any]:
-    """Send a clickable URL, documentation link, or reference material to the Visual Canvas and chat.
+    """Send a clickable URL or documentation link to the Visual Canvas and chat.
 
     Args:
         title: Short human-readable title for the link card.
         url: Full http:// or https:// URL to display as a clickable link.
         description: Brief one-line summary of why this resource is useful.
-        category: Category label such as 'docs', 'pricing', 'status', 'learning', or 'reference'.
+        category: Label such as 'docs', 'pricing', 'status', or 'learning'.
     """
     clean_url = (url or "").strip()
     parsed = urlparse(clean_url)
