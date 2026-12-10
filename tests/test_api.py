@@ -56,6 +56,7 @@ def test_index_html_accessibility_and_zero_text_inputs():
 def test_static_assets_served_and_no_inner_html():
     """Verify all frontend static modules serve cleanly with zero innerHTML sinks."""
     asset_paths = [
+        "/config.js",
         "/styles.css",
         "/ui.js",
         "/app.js",

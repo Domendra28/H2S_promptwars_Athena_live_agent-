@@ -237,9 +237,28 @@ async function handleServerMessage(rawData) {
   }
 }
 
+function resolveWebSocketUrl() {
+  const sameOriginProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const configured = (window.ATHENA_BACKEND_URL || "").trim();
+  if (!configured) {
+    return `${sameOriginProto}//${window.location.host}/ws/live`;
+  }
+
+  try {
+    const parsed = new URL(configured);
+    const protocolMap = { "https:": "wss:", "http:": "ws:", "wss:": "wss:", "ws:": "ws:" };
+    const wsProto = protocolMap[parsed.protocol];
+    if (!wsProto || !parsed.host) {
+      return `${sameOriginProto}//${window.location.host}/ws/live`;
+    }
+    return `${wsProto}//${parsed.host}/ws/live`;
+  } catch {
+    return `${sameOriginProto}//${window.location.host}/ws/live`;
+  }
+}
+
 function connectWebSocket() {
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = `${proto}//${window.location.host}/ws/live`;
+  const wsUrl = resolveWebSocketUrl();
 
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl);

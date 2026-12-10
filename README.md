@@ -27,6 +27,7 @@ vision-live-agent/
 ├── frontend/
 │   ├── index.html                 # Semantic 3-panel tactical UI with skip-link, h1->h2->h3 & ARIA live regions
 │   ├── styles.css                 # High-contrast dark + neon-lime (#A3E635 / #84CC16) theme + focus rings
+│   ├── config.js                  # Runtime backend URL config (same-origin on Render/local; Render URL on Vercel)
 │   ├── ui.js                      # HUD, transcript, resource link, capture log & waveform UI controller
 │   ├── app.js                     # Same-origin WebSocket lifecycle, mic capture & keyboard shortcuts
 │   ├── vision.js                  # Camera/Screen -> 768x768 canvas -> JPEG (1 FPS stream + clean shutdown)
@@ -40,9 +41,10 @@ vision-live-agent/
 │   ├── test_streaming.py          # Offline tests for JPEG/audio validation, Blob creation & ADK event serialization
 │   └── test_tools.py              # Offline tests for gcp_assistant, learning_assistant & send_resource_link
 ├── Dockerfile                     # Single-stage Python 3.12-slim image serving backend + frontend on PORT=8080
-├── render.yaml                    # Single-origin Render Web Service Blueprint (backend + static frontend)
+├── render.yaml                    # Render Web Service Blueprint (backend + optional single-origin UI)
+├── vercel.json                    # Vercel static frontend config with ATHENA_BACKEND_URL build injection
 ├── .gitignore                     # Excludes .env, .venv, __pycache__, .pytest_cache, .DS_Store
-└── README.md                      # Setup, capabilities, accessibility, testing & Render/Cloud Run deployment
+└── README.md                      # Setup, capabilities, accessibility, testing & deployment guide
 ```
 
 ## Local Setup
@@ -107,6 +109,13 @@ Deploy both the FastAPI/ADK backend and `frontend/` UI together from one Render 
    - **Health Check Path:** `/health` (supports `GET` and `HEAD`)
 3. Set `GOOGLE_API_KEY` in Render **Environment Variables** (`GOOGLE_GENAI_USE_VERTEXAI=FALSE`, `GEMINI_LIVE_MODEL=gemini-4-live`).
 4. Open `https://<your-service>.onrender.com` — microphone, camera/screen capture, and same-origin `wss://.../ws/live` work over Render's HTTPS URL.
+
+## Split Deployment: Vercel (Frontend) + Render (Backend)
+
+1. Deploy the backend on Render (above) and note your Render URL (defaulted in [config.js](frontend/config.js) to `https://athena-vision-live-backend.onrender.com`).
+2. Import this repository into Vercel (Framework Preset: **Other**; [vercel.json](vercel.json) sets `outputDirectory: "frontend"`).
+3. *(Optional)* Set `ATHENA_BACKEND_URL` in Vercel **Environment Variables** if you use a different Render service URL.
+4. *(Optional)* Set `ALLOWED_ORIGINS=https://<your-app>.vercel.app` in Render **Environment Variables** if you want CORS enabled for `/health`.
 
 ## Cloud Run Deployment
 
