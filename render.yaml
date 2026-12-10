@@ -15,5 +15,3 @@ services:
         value: "gemini-4-live"
       - key: GOOGLE_API_KEY
         sync: false
-      - key: ALLOWED_ORIGINS
-        value: "*"

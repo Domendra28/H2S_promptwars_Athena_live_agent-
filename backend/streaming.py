@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+from dataclasses import dataclass
 import json
 import logging
 import os
@@ -24,28 +25,52 @@ from backend.agent import root_agent
 
 logger = logging.getLogger(__name__)
 
-_orig_is_gemini_3_x_live = _adk_model_name_utils._is_gemini_3_x_live
-
-
-def _is_modern_gemini_live(model_string: str | None) -> bool:
-    """Enable audio=/video= send_realtime_input routing for Gemini 4.x+ Live models."""
-    if _orig_is_gemini_3_x_live(model_string):
-        return True
-    if not model_string:
-        return False
-    model_name = _adk_model_name_utils.extract_model_name(model_string)
-    return model_name.startswith("gemini-4") and "-live" in model_name
-
-
-_adk_model_name_utils._is_gemini_3_x_live = _is_modern_gemini_live
-
 APP_NAME = "athena_vision_live"
 MAX_IMAGE_BYTES = 1_048_576  # 1 MiB
+MAX_AUDIO_BYTES = 262_144  # 256 KiB per realtime PCM frame
+MAX_WS_MESSAGE_BYTES = 1_500_000  # Upper bound for raw JSON text frames
 JPEG_MAGIC_HEADER = b"\xff\xd8\xff"
 AUDIO_INPUT_MIME_TYPE = "audio/pcm;rate=16000"
 IMAGE_MIME_TYPE = "image/jpeg"
 VALID_IMAGE_MODES = frozenset({"snapshot", "stream"})
 VALID_VISION_SOURCES = frozenset({"cam", "screen"})
+
+
+def patch_adk_gemini_4_live_support() -> None:
+    """Extend ADK 2.7.0 Live input routing to support Gemini 4.x Live models.
+
+    ADK 2.7.0 only enables ``send_realtime_input(audio=..., video=...)`` for
+    ``gemini-3.*-live``; without this guard, ``gemini-4-live`` falls back to
+    the legacy ``media=`` parameter and silently drops realtime audio/video.
+    """
+    orig_check = _adk_model_name_utils._is_gemini_3_x_live
+    if getattr(orig_check, "_athena_patched", False):
+        return
+
+    def _is_modern_gemini_live(model_string: str | None) -> bool:
+        """Return True for Gemini 3.x+ or Gemini 4.x+ Live model identifiers."""
+        if orig_check(model_string):
+            return True
+        if not model_string:
+            return False
+        model_name = _adk_model_name_utils.extract_model_name(model_string)
+        return model_name.startswith("gemini-4") and "-live" in model_name
+
+    _is_modern_gemini_live._athena_patched = True  # type: ignore[attr-defined]
+    _adk_model_name_utils._is_gemini_3_x_live = _is_modern_gemini_live
+
+
+patch_adk_gemini_4_live_support()
+
+
+@dataclass
+class _SessionState:
+    """Mutable per-WebSocket session counters and vision gate state."""
+
+    session_id: str
+    vision_active: bool = False
+    vision_frames_received: int = 0
+    audio_chunks_received: int = 0
 
 
 def build_vision_state_notice(active: bool, source: str = "cam") -> types.Content:
@@ -80,9 +105,16 @@ def decode_base64_payload(data: Any, label: str = "payload") -> bytes:
     return raw_bytes
 
 
-def validate_and_build_audio_blob(data: Any) -> types.Blob:
+def validate_and_build_audio_blob(
+    data: Any,
+    max_bytes: int = MAX_AUDIO_BYTES,
+) -> types.Blob:
     """Validate base64 16 kHz PCM audio and wrap it in a Gemini GenAI Blob."""
     raw_bytes = decode_base64_payload(data, label="audio")
+    if len(raw_bytes) > max_bytes:
+        raise ValueError(
+            f"Audio payload exceeds maximum allowed size of {max_bytes} bytes."
+        )
     return types.Blob(data=raw_bytes, mime_type=AUDIO_INPUT_MIME_TYPE)
 
 
@@ -157,6 +189,42 @@ def handle_client_message(
     raise ValueError(f"Unsupported message type: {msg_type!r}")
 
 
+def _serialize_part(part: Any) -> dict[str, Any] | None:
+    """Serialize a single ADK Content part (24 kHz PCM audio or tool response)."""
+    inline_data = getattr(part, "inline_data", None)
+    if (
+        inline_data
+        and getattr(inline_data, "data", None)
+        and getattr(inline_data, "mime_type", None)
+        and inline_data.mime_type.startswith("audio/pcm")
+    ):
+        encoded_audio = base64.b64encode(inline_data.data).decode("ascii")
+        return {"type": "audio", "data": encoded_audio}
+
+    func_resp = getattr(part, "function_response", None)
+    if not func_resp or not getattr(func_resp, "name", None):
+        return None
+
+    resp = getattr(func_resp, "response", None) or {}
+    if func_resp.name == "send_resource_link" and resp.get("status") == "sent":
+        return {
+            "type": "resource_link",
+            "title": resp.get("title", ""),
+            "url": resp.get("url", ""),
+            "description": resp.get("description", ""),
+            "category": resp.get("category", "reference"),
+        }
+
+    if func_resp.name in ("gcp_assistant", "learning_assistant"):
+        return {
+            "type": "tool_event",
+            "tool": func_resp.name,
+            "data": resp,
+        }
+
+    return None
+
+
 def serialize_adk_event(event: Event) -> list[dict[str, Any]]:
     """Convert an ADK Event into zero or more WebSocket JSON frames for the UI."""
     frames: list[dict[str, Any]] = []
@@ -164,63 +232,23 @@ def serialize_adk_event(event: Event) -> list[dict[str, Any]]:
     if getattr(event, "interrupted", False):
         frames.append({"type": "interrupted"})
 
-    input_tx = getattr(event, "input_transcription", None)
-    if input_tx and getattr(input_tx, "text", None):
-        frames.append(
-            {
-                "type": "transcript",
-                "role": "user",
-                "text": input_tx.text,
-                "finished": bool(getattr(input_tx, "finished", False)),
-            }
-        )
-
-    output_tx = getattr(event, "output_transcription", None)
-    if output_tx and getattr(output_tx, "text", None):
-        frames.append(
-            {
-                "type": "transcript",
-                "role": "agent",
-                "text": output_tx.text,
-                "finished": bool(getattr(output_tx, "finished", False)),
-            }
-        )
+    for attr, role in (("input_transcription", "user"), ("output_transcription", "agent")):
+        tx = getattr(event, attr, None)
+        if tx and getattr(tx, "text", None):
+            frames.append(
+                {
+                    "type": "transcript",
+                    "role": role,
+                    "text": tx.text,
+                    "finished": bool(getattr(tx, "finished", False)),
+                }
+            )
 
     content = getattr(event, "content", None)
-    parts = getattr(content, "parts", None) if content else None
-    if parts:
-        for part in parts:
-            inline_data = getattr(part, "inline_data", None)
-            if (
-                inline_data
-                and getattr(inline_data, "data", None)
-                and getattr(inline_data, "mime_type", None)
-                and inline_data.mime_type.startswith("audio/pcm")
-            ):
-                encoded_audio = base64.b64encode(inline_data.data).decode("ascii")
-                frames.append({"type": "audio", "data": encoded_audio})
-
-            func_resp = getattr(part, "function_response", None)
-            if func_resp and getattr(func_resp, "name", None):
-                resp = getattr(func_resp, "response", None) or {}
-                if func_resp.name == "send_resource_link" and resp.get("status") == "sent":
-                    frames.append(
-                        {
-                            "type": "resource_link",
-                            "title": resp.get("title", ""),
-                            "url": resp.get("url", ""),
-                            "description": resp.get("description", ""),
-                            "category": resp.get("category", "reference"),
-                        }
-                    )
-                elif func_resp.name in ("gcp_assistant", "learning_assistant"):
-                    frames.append(
-                        {
-                            "type": "tool_event",
-                            "tool": func_resp.name,
-                            "data": resp,
-                        }
-                    )
+    for part in getattr(content, "parts", None) or ():
+        serialized = _serialize_part(part)
+        if serialized is not None:
+            frames.append(serialized)
 
     if getattr(event, "error_message", None):
         frames.append({"type": "error", "message": event.error_message})
@@ -239,11 +267,166 @@ def _has_live_credentials() -> bool:
 
 
 async def _safe_send_json(websocket: WebSocket, payload: dict[str, Any]) -> None:
-    """Send JSON over WebSocket without raising on closed transport."""
+    """Send JSON over WebSocket without raising on an already-closed transport."""
     try:
         await websocket.send_json(payload)
-    except Exception:
-        pass
+    except (WebSocketDisconnect, RuntimeError, OSError) as exc:
+        logger.debug("Skipped WebSocket send on closed connection: %s", exc)
+
+
+def _build_vision_ack(
+    msg_type: str,
+    payload: dict[str, Any],
+    state: _SessionState,
+) -> dict[str, Any] | None:
+    """Update session vision counters/gate and return a status ack frame if applicable."""
+    if msg_type == "vision_state":
+        state.vision_active = bool(payload.get("active"))
+        source = payload.get("source", "cam")
+        label = "Screen share" if source == "screen" else "Camera"
+        return {
+            "type": "vision_status",
+            "mode": "on" if state.vision_active else "off",
+            "frames_received": state.vision_frames_received,
+            "message": f"{label} feed is {'ON' if state.vision_active else 'OFF'}.",
+        }
+
+    if msg_type == "image":
+        state.vision_frames_received += 1
+        mode = payload.get("mode", "snapshot")
+        status_msg = (
+            f"Your snapshot is captured (#{state.vision_frames_received})."
+            if mode == "snapshot"
+            else f"Live stream frame #{state.vision_frames_received} captured."
+        )
+        return {
+            "type": "vision_status",
+            "mode": mode,
+            "frames_received": state.vision_frames_received,
+            "message": status_msg,
+        }
+
+    return None
+
+
+async def _dispatch_upstream_payload(
+    websocket: WebSocket,
+    payload: dict[str, Any],
+    live_request_queue: LiveRequestQueue,
+    state: _SessionState,
+) -> None:
+    """Apply session vision gating, dispatch payload to ADK, and emit acks."""
+    msg_type = payload.get("type") if isinstance(payload, dict) else None
+
+    if msg_type == "image" and not state.vision_active:
+        await websocket.send_json(
+            {
+                "type": "vision_status",
+                "mode": "off",
+                "frames_received": state.vision_frames_received,
+                "message": "Vision feed is off; frame ignored.",
+            }
+        )
+        return
+
+    immediate_reply = handle_client_message(payload, live_request_queue)
+    if immediate_reply is not None:
+        await websocket.send_json(immediate_reply)
+        return
+
+    if msg_type == "audio":
+        state.audio_chunks_received += 1
+        if state.audio_chunks_received == 1 or state.audio_chunks_received % 250 == 0:
+            logger.info(
+                "Session %s received %d upstream audio chunks",
+                state.session_id,
+                state.audio_chunks_received,
+            )
+        return
+
+    if msg_type in ("vision_state", "image"):
+        ack = _build_vision_ack(msg_type, payload, state)
+        if ack is not None:
+            await websocket.send_json(ack)
+
+
+async def _upstream_loop(
+    websocket: WebSocket,
+    live_request_queue: LiveRequestQueue,
+    state: _SessionState,
+    disconnect_event: asyncio.Event,
+) -> None:
+    """Receive JSON audio/vision/control frames from WebSocket and route upstream."""
+    try:
+        while True:
+            raw_text = await websocket.receive_text()
+            if len(raw_text.encode("utf-8")) > MAX_WS_MESSAGE_BYTES:
+                await websocket.send_json(
+                    {"type": "error", "message": "WebSocket frame exceeds byte limit."}
+                )
+                continue
+            try:
+                payload = json.loads(raw_text)
+                await _dispatch_upstream_payload(
+                    websocket, payload, live_request_queue, state
+                )
+            except ValueError as exc:
+                await websocket.send_json({"type": "error", "message": str(exc)})
+    except WebSocketDisconnect:
+        disconnect_event.set()
+    except asyncio.CancelledError:
+        raise
+    except (RuntimeError, OSError) as exc:
+        logger.warning("Upstream WebSocket transport closed: %s", exc)
+        disconnect_event.set()
+
+
+async def _downstream_loop(
+    websocket: WebSocket,
+    active_runner: Runner,
+    user_id: str,
+    session_id: str,
+    live_request_queue: LiveRequestQueue,
+    run_config: RunConfig,
+    use_default_runner: bool,
+    disconnect_event: asyncio.Event,
+) -> None:
+    """Stream ADK Live events back to the WebSocket client."""
+    if use_default_runner and not _has_live_credentials():
+        await _safe_send_json(
+            websocket,
+            {
+                "type": "error",
+                "code": "missing_api_key",
+                "message": (
+                    "GOOGLE_API_KEY is not configured. Set GOOGLE_API_KEY in "
+                    "your environment or backend/.env to enable Gemini Live."
+                ),
+            },
+        )
+        await disconnect_event.wait()
+        return
+
+    try:
+        async for event in active_runner.run_live(
+            user_id=user_id,
+            session_id=session_id,
+            live_request_queue=live_request_queue,
+            run_config=run_config,
+        ):
+            for frame in serialize_adk_event(event):
+                await websocket.send_json(frame)
+    except asyncio.CancelledError:
+        raise
+    except WebSocketDisconnect:
+        disconnect_event.set()
+    except Exception as exc:
+        logger.exception("Downstream ADK live error: %s", exc)
+        await _safe_send_json(
+            websocket,
+            {"type": "error", "message": f"Gemini Live error: {exc}"},
+        )
+        await disconnect_event.wait()
 
 
 async def run_live_websocket_session(
@@ -272,121 +455,25 @@ async def run_live_websocket_session(
     live_request_queue = LiveRequestQueue()
     run_config = build_run_config()
     disconnect_event = asyncio.Event()
-    vision_frames_received = 0
-    audio_chunks_received = 0
-    vision_active = False
+    state = _SessionState(session_id=session_id)
 
-    async def upstream_loop() -> None:
-        nonlocal vision_frames_received, audio_chunks_received, vision_active
-        try:
-            while True:
-                raw_text = await websocket.receive_text()
-                try:
-                    payload = json.loads(raw_text)
-                    if isinstance(payload, dict) and payload.get("type") == "image":
-                        if not vision_active:
-                            await websocket.send_json(
-                                {
-                                    "type": "vision_status",
-                                    "mode": "off",
-                                    "frames_received": vision_frames_received,
-                                    "message": "Vision feed is off; frame ignored.",
-                                }
-                            )
-                            continue
-
-                    immediate_reply = handle_client_message(payload, live_request_queue)
-                    if immediate_reply is not None:
-                        await websocket.send_json(immediate_reply)
-                    elif isinstance(payload, dict) and payload.get("type") == "vision_state":
-                        vision_active = bool(payload.get("active"))
-                        source = payload.get("source", "cam")
-                        await websocket.send_json(
-                            {
-                                "type": "vision_status",
-                                "mode": "on" if vision_active else "off",
-                                "frames_received": vision_frames_received,
-                                "message": (
-                                    f"{'Screen share' if source == 'screen' else 'Camera'} feed is ON."
-                                    if vision_active
-                                    else f"{'Screen share' if source == 'screen' else 'Camera'} feed is OFF."
-                                ),
-                            }
-                        )
-                    elif isinstance(payload, dict) and payload.get("type") == "audio":
-                        audio_chunks_received += 1
-                        if audio_chunks_received == 1 or audio_chunks_received % 250 == 0:
-                            logger.info(
-                                "Session %s received %d upstream audio chunks",
-                                session_id,
-                                audio_chunks_received,
-                            )
-                    elif isinstance(payload, dict) and payload.get("type") == "image":
-                        # Forwarded to Gemini Live only; never stored or echoed back to the UI.
-                        vision_frames_received += 1
-                        mode = payload.get("mode", "snapshot")
-                        status_msg = (
-                            f"Your snapshot is captured (#{vision_frames_received})."
-                            if mode == "snapshot"
-                            else f"Live stream frame #{vision_frames_received} captured."
-                        )
-                        await websocket.send_json(
-                            {
-                                "type": "vision_status",
-                                "mode": mode,
-                                "frames_received": vision_frames_received,
-                                "message": status_msg,
-                            }
-                        )
-                except ValueError as exc:
-                    await websocket.send_json({"type": "error", "message": str(exc)})
-        except WebSocketDisconnect:
-            disconnect_event.set()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            logger.exception("Upstream WebSocket error: %s", exc)
-            disconnect_event.set()
-
-    async def downstream_loop() -> None:
-        if not _has_live_credentials() and runner is None:
-            await _safe_send_json(
-                websocket,
-                {
-                    "type": "error",
-                    "code": "missing_api_key",
-                    "message": (
-                        "GOOGLE_API_KEY is not configured. Add a valid key in "
-                        "backend/.env to start Gemini Live audio and vision streaming."
-                    ),
-                },
-            )
-            await disconnect_event.wait()
-            return
-
-        try:
-            async for event in active_runner.run_live(
-                user_id=user_id,
-                session_id=session_id,
-                live_request_queue=live_request_queue,
-                run_config=run_config,
-            ):
-                for frame in serialize_adk_event(event):
-                    await websocket.send_json(frame)
-        except asyncio.CancelledError:
-            raise
-        except WebSocketDisconnect:
-            disconnect_event.set()
-        except Exception as exc:
-            logger.exception("Downstream ADK live error: %s", exc)
-            await _safe_send_json(
-                websocket,
-                {"type": "error", "message": f"Gemini Live error: {exc}"},
-            )
-            await disconnect_event.wait()
-
-    upstream_task = asyncio.create_task(upstream_loop(), name="ws-upstream")
-    downstream_task = asyncio.create_task(downstream_loop(), name="adk-downstream")
+    upstream_task = asyncio.create_task(
+        _upstream_loop(websocket, live_request_queue, state, disconnect_event),
+        name="ws-upstream",
+    )
+    downstream_task = asyncio.create_task(
+        _downstream_loop(
+            websocket,
+            active_runner,
+            user_id,
+            session_id,
+            live_request_queue,
+            run_config,
+            runner is None,
+            disconnect_event,
+        ),
+        name="adk-downstream",
+    )
 
     try:
         done, pending = await asyncio.wait(
@@ -394,10 +481,8 @@ async def run_live_websocket_session(
             return_when=asyncio.FIRST_COMPLETED,
         )
         for task in done:
-            if not task.cancelled():
-                exc = task.exception()
-                if exc is not None:
-                    logger.error("Session task exited with error: %s", exc)
+            if not task.cancelled() and task.exception() is not None:
+                logger.error("Session task exited with error: %s", task.exception())
         for task in pending:
             task.cancel()
         if pending:

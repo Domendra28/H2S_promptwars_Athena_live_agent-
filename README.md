@@ -18,31 +18,31 @@ Real-time multimodal voice-and-vision AI web application built for **PromptWars 
 ```text
 vision-live-agent/
 ├── backend/
-│   ├── main.py                    # FastAPI app, /ws/live WebSocket, GET/HEAD /health, CORS, static serving
+│   ├── main.py                    # FastAPI app, /ws/live WebSocket, GET/HEAD /health, security headers, static serving
 │   ├── agent.py                   # Google ADK Agent (Gemini Live model, instructions & tool wiring)
 │   ├── streaming.py               # RunConfig, LiveRequestQueue, validation, vision_state & ADK event bridge
 │   ├── tools.py                   # gcp_assistant, learning_assistant, send_resource_link tools
 │   ├── requirements.txt           # fastapi, uvicorn[standard], google-adk, python-dotenv, pytest, httpx
 │   └── .env.example               # GOOGLE_API_KEY, GOOGLE_GENAI_USE_VERTEXAI, GEMINI_LIVE_MODEL
 ├── frontend/
-│   ├── index.html                 # Semantic 3-panel tactical UI with ARIA labels & live regions
+│   ├── index.html                 # Semantic 3-panel tactical UI with skip-link, h1->h2->h3 & ARIA live regions
 │   ├── styles.css                 # High-contrast dark + neon-lime (#A3E635 / #84CC16) theme + focus rings
-│   ├── config.js                  # Runtime backend URL config (empty for same-origin; set on Vercel)
-│   ├── app.js                     # WebSocket lifecycle, HUD latency/status, logs, links & shortcuts
+│   ├── ui.js                      # HUD, transcript, resource link, capture log & waveform UI controller
+│   ├── app.js                     # Same-origin WebSocket lifecycle, mic capture & keyboard shortcuts
 │   ├── vision.js                  # Camera/Screen -> 768x768 canvas -> JPEG (1 FPS stream + clean shutdown)
 │   └── audio/
+│       ├── worklet-loader.js      # Shared AudioWorklet module loader with Blob URL fallback
 │       ├── mic-processor.js       # AudioWorklet: 16 kHz mono PCM microphone capture (14 ms chunks)
 │       ├── playback-processor.js  # AudioWorklet: continuous 24 kHz PCM ring-buffer playback
 │       └── player.js              # Web Audio API controller with barge-in clear() & turn-end flush()
 ├── tests/
-│   ├── test_api.py                # Offline tests for /health, static serving, WebSocket & vision_state gating
-│   ├── test_streaming.py          # Offline tests for JPEG validation, Blob creation & ADK event serialization
+│   ├── test_api.py                # Offline tests for /health, security headers, accessibility, static & WebSocket
+│   ├── test_streaming.py          # Offline tests for JPEG/audio validation, Blob creation & ADK event serialization
 │   └── test_tools.py              # Offline tests for gcp_assistant, learning_assistant & send_resource_link
 ├── Dockerfile                     # Single-stage Python 3.12-slim image serving backend + frontend on PORT=8080
-├── render.yaml                    # Render Web Service Blueprint for the FastAPI/ADK backend
-├── vercel.json                    # Vercel static frontend config with ATHENA_BACKEND_URL build injection
+├── render.yaml                    # Single-origin Render Web Service Blueprint (backend + static frontend)
 ├── .gitignore                     # Excludes .env, .venv, __pycache__, .pytest_cache, .DS_Store
-└── README.md                      # Setup, capabilities, accessibility, testing & deployment guide
+└── README.md                      # Setup, capabilities, accessibility, testing & Render/Cloud Run deployment
 ```
 
 ## Local Setup
@@ -80,9 +80,9 @@ vision-live-agent/
 
 ## Accessibility & Keyboard Shortcuts
 
-- **Semantic Landmarks**: `<header>`, `<aside>` (Conversational Log), `<main>` (User Vision Feed), and `<aside>` (Visual Canvas).
+- **Semantic Landmarks & Headings**: Skip link (`#btn-session`), `<header>` (`<h1>`), `<aside>` (Conversational Log, `<h2>`), `<main>` (User Vision Feed), and `<aside>` (Visual Canvas, `<h2>` / `<h3>`).
 - **Screen Reader Support**: Descriptive `aria-label`, `aria-pressed`, and `aria-keyshortcuts` attributes on all interactive controls, plus `aria-live="polite"` on the transcript, resources, capture log, and latency HUD.
-- **High-Contrast Focus Rings**: WCAG AA+ contrast on dark surfaces with visible `:focus-visible` neon-lime (`#A3E635`) outlines.
+- **High-Contrast Focus Rings & Reduced Motion**: WCAG AA+ contrast on dark surfaces with visible `:focus-visible` neon-lime (`#A3E635`) outlines and `@media (prefers-reduced-motion: reduce)` support.
 - **Keyboard Shortcuts**:
   - `Space` — Start / Stop Live Session
   - `M` — Mute / Unmute Microphone
@@ -90,11 +90,23 @@ vision-live-agent/
 
 ## Offline Tests
 
-All 21 unit and API tests run completely offline without requiring a `GOOGLE_API_KEY`:
+All unit and API tests run completely offline without requiring a `GOOGLE_API_KEY`:
 
 ```bash
 pytest -v
 ```
+
+## Render Deployment (Single-Origin Full Stack)
+
+Deploy both the FastAPI/ADK backend and `frontend/` UI together from one Render Web Service using [render.yaml](render.yaml):
+
+1. In Render, click **New + → Blueprint** (or **New + → Web Service**) and connect this repository on the `main` branch.
+2. Render automatically uses:
+   - **Build Command:** `pip install -r backend/requirements.txt`
+   - **Start Command:** `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
+   - **Health Check Path:** `/health` (supports `GET` and `HEAD`)
+3. Set `GOOGLE_API_KEY` in Render **Environment Variables** (`GOOGLE_GENAI_USE_VERTEXAI=FALSE`, `GEMINI_LIVE_MODEL=gemini-4-live`).
+4. Open `https://<your-service>.onrender.com` — microphone, camera/screen capture, and same-origin `wss://.../ws/live` work over Render's HTTPS URL.
 
 ## Cloud Run Deployment
 
@@ -104,12 +116,3 @@ Build and run the container locally or deploy directly to Google Cloud Run:
 docker build -t athena-vision-live .
 docker run --rm -p 8080:8080 -e GOOGLE_API_KEY=your_key_here athena-vision-live
 ```
-
-## Split Deployment: Vercel (Frontend) + Render (Backend)
-
-1. **Deploy Backend on Render** using [render.yaml](render.yaml):
-   - Create a Web Service from this repo (or Blueprint deploy), set `GOOGLE_API_KEY` in Render environment variables, and verify `/health` returns `{"status": "ok"}`.
-2. **Deploy Frontend on Vercel** using [vercel.json](vercel.json):
-   - Import the same repo into Vercel (Framework Preset: **Other**, `outputDirectory` is `"frontend"` in `vercel.json`).
-   - Set Vercel environment variable `ATHENA_BACKEND_URL` to your Render URL (for example `https://athena-vision-live-backend.onrender.com`); the build command writes it into `frontend/config.js`.
-   - Locally or on single-origin hosting, `ATHENA_BACKEND_URL` defaults to `""` and connects to the current host.

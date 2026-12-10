@@ -13,6 +13,7 @@ from backend.streaming import (
     AUDIO_INPUT_MIME_TYPE,
     IMAGE_MIME_TYPE,
     JPEG_MAGIC_HEADER,
+    MAX_AUDIO_BYTES,
     MAX_IMAGE_BYTES,
     build_run_config,
     handle_client_message,
@@ -23,6 +24,8 @@ from backend.streaming import (
 
 
 class SpyLiveRequestQueue:
+    """In-memory test double recording send_realtime and send_content calls."""
+
     def __init__(self):
         self.sent_blobs = []
         self.sent_contents = []
@@ -39,6 +42,7 @@ def _make_b64(raw: bytes) -> str:
 
 
 def test_validate_and_build_image_blob_accepts_valid_jpeg():
+    """Valid JPEG bytes produce a Blob with image/jpeg mime type."""
     jpeg_bytes = JPEG_MAGIC_HEADER + b"\xe0\x00\x10JFIF\x00\x01\xff\xd9"
     blob = validate_and_build_image_blob(_make_b64(jpeg_bytes))
     assert blob.mime_type == IMAGE_MIME_TYPE
@@ -46,12 +50,14 @@ def test_validate_and_build_image_blob_accepts_valid_jpeg():
 
 
 def test_validate_and_build_image_blob_rejects_invalid_header():
+    """Non-JPEG magic headers (such as PNG) raise ValueError."""
     png_bytes = b"\x89PNG\r\n\x1a\nfake_png_payload"
     with pytest.raises(ValueError, match="JPEG magic header"):
         validate_and_build_image_blob(_make_b64(png_bytes))
 
 
 def test_validate_and_build_image_blob_rejects_oversized_frame():
+    """Payloads exceeding MAX_IMAGE_BYTES raise ValueError."""
     oversized = JPEG_MAGIC_HEADER + (b"\x00" * MAX_IMAGE_BYTES)
     assert len(oversized) > MAX_IMAGE_BYTES
     with pytest.raises(ValueError, match="maximum allowed size"):
@@ -59,18 +65,25 @@ def test_validate_and_build_image_blob_rejects_oversized_frame():
 
 
 def test_validate_and_build_image_blob_rejects_malformed_base64():
+    """Invalid base64 strings raise ValueError."""
     with pytest.raises(ValueError, match="malformed base64"):
         validate_and_build_image_blob("not-valid-base64!!!")
 
 
 def test_validate_and_build_audio_blob_creates_16khz_pcm_blob():
+    """Valid PCM bytes produce an audio/pcm;rate=16000 Blob and reject oversized payloads."""
     pcm = b"\x00\x01\xff\x7f" * 16
     blob = validate_and_build_audio_blob(_make_b64(pcm))
     assert blob.mime_type == AUDIO_INPUT_MIME_TYPE
     assert blob.data == pcm
 
+    oversized_pcm = b"\x00" * (MAX_AUDIO_BYTES + 2)
+    with pytest.raises(ValueError, match="Audio payload exceeds maximum allowed size"):
+        validate_and_build_audio_blob(_make_b64(oversized_pcm))
+
 
 def test_handle_client_message_dispatch():
+    """Client messages route ping, audio, image, and vision_state safely."""
     queue = SpyLiveRequestQueue()
 
     pong = handle_client_message({"type": "ping", "ts": 999}, queue)
@@ -111,6 +124,7 @@ def test_handle_client_message_dispatch():
 
 
 def test_build_run_config_enables_bidi_audio_and_transcriptions():
+    """RunConfig uses BIDI streaming, AUDIO modality, and input/output transcription."""
     config = build_run_config()
     assert config.streaming_mode == StreamingMode.BIDI
     assert any(str(m).endswith("AUDIO") for m in config.response_modalities)
@@ -119,6 +133,7 @@ def test_build_run_config_enables_bidi_audio_and_transcriptions():
 
 
 def test_serialize_adk_event_handles_interrupted_transcript_and_audio():
+    """Interrupted, input/output transcript, and 24 kHz PCM frames serialize cleanly."""
     pcm_out = b"\x05\x00\x06\x00"
     event = SimpleNamespace(
         interrupted=True,
@@ -159,6 +174,7 @@ def test_serialize_adk_event_handles_interrupted_transcript_and_audio():
 
 
 def test_serialize_adk_event_handles_tool_responses():
+    """Tool function_response parts serialize into resource_link and tool_event frames."""
     event = SimpleNamespace(
         interrupted=False,
         input_transcription=None,
@@ -207,6 +223,7 @@ def test_serialize_adk_event_handles_tool_responses():
 
 
 def test_modern_gemini_live_detection_includes_gemini_4_live():
+    """ADK Live detection enables modern audio=/video= routing for gemini-4-live."""
     assert model_name_utils._is_gemini_3_x_live("gemini-4-live") is True
     assert model_name_utils._is_gemini_3_x_live("gemini-3.0-live") is True
     assert (

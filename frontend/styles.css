@@ -48,6 +48,25 @@ body {
   outline-offset: 2px;
 }
 
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 100;
+  padding: 8px 14px;
+  background: var(--lime-bright);
+  color: #050708;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-decoration: none;
+  border-radius: 4px;
+}
+
+.skip-link:focus-visible {
+  left: 16px;
+}
+
 .is-hidden {
   display: none !important;
 }
@@ -73,6 +92,7 @@ body {
 }
 
 .brand-lockup {
+  margin: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -872,5 +892,14 @@ body {
 
   .transcript-log {
     max-height: 280px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }

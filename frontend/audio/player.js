@@ -1,3 +1,5 @@
+import { loadAudioWorkletModule } from "/audio/worklet-loader.js";
+
 /**
  * Web Audio API 24 kHz 16-bit mono PCM streaming player backed by a continuous
  * AudioWorklet ring buffer for gapless playback and instant barge-in flushing.
@@ -12,26 +14,6 @@ export class PcmAudioPlayer {
     this.workletNode = null;
     this.muted = false;
     this._initPromise = null;
-  }
-
-  async _loadWorkletModule(ctx, moduleUrl) {
-    try {
-      await ctx.audioWorklet.addModule(moduleUrl);
-    } catch {
-      const resp = await fetch(moduleUrl, { cache: "no-store" });
-      if (!resp.ok) {
-        throw new Error(`Failed to fetch ${moduleUrl} (${resp.status})`);
-      }
-      const code = await resp.text();
-      const blobUrl = URL.createObjectURL(
-        new Blob([code], { type: "application/javascript" })
-      );
-      try {
-        await ctx.audioWorklet.addModule(blobUrl);
-      } finally {
-        URL.revokeObjectURL(blobUrl);
-      }
-    }
   }
 
   async init() {
@@ -51,7 +33,7 @@ export class PcmAudioPlayer {
           this.analyser.fftSize = 256;
           this.analyserData = new Uint8Array(this.analyser.frequencyBinCount);
 
-          await this._loadWorkletModule(this.ctx, "/audio/playback-processor.js");
+          await loadAudioWorkletModule(this.ctx, "/audio/playback-processor.js");
           this.workletNode = new AudioWorkletNode(this.ctx, "pcm-playback-processor", {
             numberOfInputs: 0,
             numberOfOutputs: 1,
@@ -73,7 +55,7 @@ export class PcmAudioPlayer {
           try {
             await this.ctx.close();
           } catch {
-            // Ignore close error
+            // Ignore close error during failed init cleanup
           }
           this.ctx = null;
         }
